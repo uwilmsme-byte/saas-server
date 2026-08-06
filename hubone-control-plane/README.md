@@ -628,6 +628,164 @@ symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자�
 
 ---
 
+## 4단계: 병원 승인형 원격 진단 로그 수집 · 안전한 원격 지원
+
+### 핵심 안전 원칙 요약
+
+1. **병원 승인(Approved) 없이는 어떤 파일도 수집·업로드되지 않는다.** 이건 UI 문구가 아니라 상태
+   전이 자체로 강제된다 — `DiagnosticRequestService`/`RemoteActionService`의 전이표에는
+   `AwaitingClinicApproval → Approved`를 거치지 않고 `Collecting`/`Executing`으로 가는 경로가
+   존재하지 않는다(`DiagnosticRequestInvalidStateException`/`RemoteActionInvalidStateException`).
+2. **중앙은 병원 장비에 절대 접속하지 않는다.** 요청은 Local Agent가 폴링(`GET /api/devices/support-requests`)
+   해서 가져간다 — 3단계의 update-plan 폴링과 같은 방향성이다.
+3. **수집 범위는 allowlist(수집 프로필) 밖으로 나갈 수 없다.** "폴더 전체"나 "전체 journal" 수집
+   경로 자체가 코드에 없다 — `DiagnosticCollector`는 프로필 코드별로 고정된 collector id 목록만 순회한다.
+4. **환자정보·비밀값은 애초에 수집 대상이 아니고, 우연히 로그에 섞여도 마스킹 후에만 번들에 들어간다.**
+   원문은 디스크에 남기지 않는다(redaction 결과만 임시 파일에 쓰고, 업로드 후 임시 파일은 항상 삭제).
+
+### 5개 진단 프로필 (`DiagnosticProfile`, `SeedData.SeedDiagnosticProfiles`)
+
+| ProfileCode | 용도 | 기본 보존 | 최대 번들 크기 |
+|---|---|---|---|
+| `system.snapshot` | OS/디스크/메모리/네트워크 인터페이스 요약 | 7일 | 10MB |
+| `hubone.application` | HUBONE 서버/Local Agent 애플리케이션 로그(마스킹 적용) | 7일 | 50MB |
+| `pbx.status` | Asterisk/ARI 연결 상태 + 오류 레벨 로그(통화 상세·전화번호·SIP 인증정보 제외) | 7일 | 30MB |
+| `updater.failure` | Hubone.Updater 시도/healthcheck/preflight 로그 | 14일 | 30MB |
+| `full.safe.bundle` | 위 4개를 모두 포함한 종합 번들(그래도 allowlist 밖 데이터는 수집 안 함) | 7일 | 80MB |
+
+모든 프로필의 `RequiresClinicApproval = true`, `MaxRetentionDays = 30`. 새 프로필은 배포 없이
+`DiagnosticProfile` 행 추가만으로 늘릴 수 있다(단, `DiagnosticCollector`의 로컬 collector map도
+함께 갱신해야 한다 — 아래 "가정 사항" 참고).
+
+### Redaction 설계 (`Hubone.Shared.Support`)
+
+`ILogRedactor.Redact(string input, RedactionPolicy policy) → RedactionResult`는 **순수 함수**다 —
+파일 I/O도, 네트워크도 건드리지 않는다. 구현체 `RegexLogRedactor`는 다음을 마스킹한다.
+
+| 카테고리 | 예시 (before → after) |
+|---|---|
+| 한국 휴대폰/일반전화 번호 | `010-1234-5678` → `010-****-5678` (앞 3자리·뒤 4자리만 유지) |
+| 이메일 | `test.user@example.com` → `[REDACTED_EMAIL]` |
+| 주민등록번호 | `901231-1234567` → `[REDACTED_RRN]` |
+| 비밀번호/토큰/API key (`key=value`) | `password=mysecret` → `password=[REDACTED]` |
+| Authorization 헤더 | `Authorization: Bearer abcd...` → `Authorization: [REDACTED]` |
+| SIP URI 인증정보 | `sip:1001:secret@host` → `sip:[REDACTED]@host` (host는 운영 진단에 필요해 유지) |
+| 명시적 PII 필드 (`patient_name=`, `phone_number=`, `chart_number=` 등) | `patient_name=Kim` → `patient_name=[REDACTED]` |
+| 20자 이상 opaque 토큰 | JWT/API key 등 | `[REDACTED_TOKEN]` |
+
+UUID(장비/요청 id 등 운영에 필요한 식별자)는 마스킹 전에 제어문자 자리표시자로 보호했다가 마지막에
+복원한다 — "긴 opaque token" 규칙이 정상적인 운영 식별자까지 지워버리는 것을 막기 위함이다.
+`RedactionResult`는 **마스킹 종류별 횟수(`RedactionMatch(Category, Count)`)만** 담고, 원본 매치
+텍스트는 이 타입 어디에도 저장할 수 없다(`SupportEventShapeTests.RedactionResult_NeverExposesOriginalMatchedText`).
+`MaxLines`(기본 20,000)/`MaxLineLength`(기본 5,000)를 넘는 입력은 잘라내고 `Truncated=true`로 표시한다.
+
+### Local Agent 수집 → 업로드 흐름
+
+```text
+[SupportPollingWorker] GET /api/devices/support-requests (주기: SupportPollIntervalSeconds, 기본 300초)
+  → 새 요청을 SupportRequestStore(SQLite)에 저장, 서버에 AwaitingClinicApproval 보고
+  → Local UI(HUBONE 앱)가 /local/support/pending-requests로 목록 조회(고정 DTO만 렌더링, 임의 HTML 없음)
+
+[Local UI] POST /local/support/diagnostic-requests/{id}/approve  (병원 담당자 승인)
+  → 중앙에 Approved 상태 보고
+  → DiagnosticCollector.CollectAsync(profileCode)
+      1) 프로필별 고정 collector 목록만 순회 (allowlist 밖은 수집 자체가 없음)
+      2) 각 collector 출력을 ILogRedactor로 즉시 마스킹 → 임시 디렉터리에 마스킹된 텍스트만 기록
+      3) 실패/누락 collector는 안전한 ReasonCode로 bundle-manifest.json에 "제외" 기록
+      4) bundle-manifest.json(수집/제외/redaction 집계) 생성 → 전체를 zip
+      5) SHA-256 계산
+  → POST .../upload-url (Approved 상태에서만 허용 — 이 호출 자체가 Collecting 전이)
+  → PUT {presignedUploadUrl}로 zip 바이트 전송 (device credential 불필요, 서명된 URL 자체가 인증)
+  → POST .../complete (Sha256/SizeBytes/RedactionSummaryJson/BundleManifestJson 보고)
+      → 중앙이 SHA-256을 직접 재계산해 일치할 때만 DiagnosticBundle.Status = Available
+  → 성공/실패 무관하게 finally에서 로컬 임시 파일(zip + 작업 디렉터리) 항상 삭제
+```
+
+거부(`/local/support/diagnostic-requests/{id}/reject`)는 중앙에 `Rejected` + 사유만 보고하고 끝난다
+— 어떤 수집도 시작되지 않는다.
+
+### 원격조치(Remote Action) — 5개 허용 목록만
+
+`RemoteActionCode` enum이 유일한 진입점이다. 이 enum에 없는 문자열로는 `RemoteActionRequest` 자체를
+만들 수 없다(`AdminRemoteActionsController.Create`가 `Enum.TryParse` 실패 시 400 반환 — DB에 아무것도
+쓰지 않는다). `RemoteActionExecutor`는 각 코드를 고정된 동작에 1:1로 매핑한다 — 문자열을 shell에
+그대로 넘기는 코드는 어디에도 없다(`ProcessStartInfo.ArgumentList`에 고정 인자만 채움).
+
+| RemoteActionCode | 실행 내용 |
+|---|---|
+| `ServiceStatusRefresh` | `SystemStatusCollector.CollectAsync()` 재실행(3단계부터 있던 것 재사용) |
+| `HuboneServiceRestart` | `systemctl restart {HuboneServiceUnitName}` + 재시작 후 `is-active` 확인 |
+| `HuboneLocalAgentRestart` | `systemctl restart {LocalAgentServiceUnitName}` (자기 자신 — 결과는 낙관적으로 먼저 보고) |
+| `HuboneUpdaterRetryHealthCheck` | `systemctl restart {UpdaterServiceUnitName}` |
+| `UpdatePlanCheck` | `GetUpdatePlanAsync()`를 즉시 1회 호출해 최신 plan 유무를 보고 |
+
+명세의 5개 액션 문자열(`service.status.refresh` 등 dot-표기)은 C# enum 멤버 이름 관례에 맞춰
+PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록은 동일**하며, "임의 문자열이 아니라
+고정된 열거값만 허용한다"는 요구사항의 본질은 그대로 지켜진다(`RemoteActionAllowlistTests`로 5개
+값 고정을 회귀 테스트로 고정해뒀다).
+
+승인 흐름은 진단 요청과 동일하다: `AwaitingClinicApproval → Approved → Executing → Completed/Failed`.
+`Executing`으로 넘어가기 전에는 `/complete`가 항상 409를 반환한다(`RemoteAction_Complete_IsRejected_BeforeApprovalAndExecution`).
+
+### 저장소/보존/삭제
+
+- 진단 번들은 3단계의 `IArtifactStorage`(release artifact와 동일한 인터페이스)를 재사용하되,
+  `diagnostics/{tenantId}/{requestId}/bundle.zip` 네임스페이스를 쓴다. `LocalFileArtifactStorage`는
+  이번 단계에서 **업로드 방향 presigned URL**(`CreatePresignedUploadUrl`/`TryValidateUploadToken`)도
+  추가로 지원하도록 확장했다 — 다운로드 토큰과 서명 payload에 `purpose`(`download`/`upload`)를 넣어
+  교차 사용을 막는다.
+- 최소 보장선은 **TLS + private object storage(공개 URL 없음) + server-side encryption**이다
+  (`DiagnosticBundle.EncryptionMode = "TlsAndServerSideEncryption"` 기본값). 클라이언트 측
+  AES-256 봉투 암호화는 다음 단계 확장 지점으로 남겨뒀다(아래 "다음 단계" 참고).
+- 보존기간(`DiagnosticProfile.DefaultRetentionDays`, 최대 30일)이 지난 `Available` 번들은
+  `BundleCleanupWorker`(`BundleCleanupIntervalMinutes`, 기본 60분)가 스토리지+DB 양쪽에서 삭제하고
+  `DiagnosticBundleAccessLog(Deleted)` + `AuditLog(diagnostic_bundle.deleted)`를 남긴다. 삭제 실패는
+  `Available` 상태로 남겨 다음 주기에 재시도하고 즉시 `Critical` 알림(`RetentionDeletionFailed`)을 낸다.
+- 관리자 수동 삭제(`DELETE /api/admin/tenants/{tenantId}/diagnostics/bundles/{bundleId}`) 이후에는
+  같은 storageKey로 다시 다운로드 URL을 발급하지 않는다(`Status != Available`이면 이미 발급된 URL도
+  `ArtifactDownloadController`가 `BUNDLE_UNAVAILABLE`로 거부).
+- 다운로드는 항상 "운영자 인증(Admin API key) → 짧은 유효기간 presigned URL 발급 → 그 URL로 다운로드"
+  2단계 절차를 거친다. presigned URL 자체에는 admin key가 없다(3단계 release artifact와 같은 패턴).
+
+### Local UI ↔ Local Agent IPC (`/local/support/*`)
+
+`/local/usage/*`와 같은 이유로 **loopback(127.0.0.1)에만 바인딩**된다.
+
+| 엔드포인트 | 설명 |
+|---|---|
+| `GET /local/support/pending-requests` | 승인 대기 진단/원격조치 목록 (고정 DTO — 중앙이 보낸 HTML을 렌더링하지 않는다) |
+| `POST /local/support/diagnostic-requests/{id}/approve` | 승인 → 수집/업로드까지 이 호출 안에서 완결 |
+| `POST /local/support/diagnostic-requests/{id}/reject` | 거부 (사유 포함) |
+| `POST /local/support/remote-actions/{id}/approve` | 승인 → 실행까지 이 호출 안에서 완결 |
+| `POST /local/support/remote-actions/{id}/reject` | 거부 (사유 포함) |
+
+### 감사 로그
+
+`request created / approved / rejected / cancelled`, `bundle uploaded / download-url issued / deleted`,
+`remote action requested / approved / rejected / cancelled / completed`가 모두 `AuditLog`에 append-only로
+남는다(`AuditActions`의 `Diagnostic*`/`RemoteAction*` 상수, `SupportDiagnosticFlowTests.FullFlow_ProducesCompleteAuditTrail`로 검증).
+
+### 서울프라임치과 검증 절차
+
+1. `system.snapshot` 프로필로 진단 요청을 만들고, **승인하지 않은 채** upload-url을 시도해 409가
+   나는지 확인한다(수집이 시작되지 않았는지 확인).
+2. 같은 요청을 승인하고 실제 zip이 업로드되는지, `bundle-manifest.json`에 4개 collector 항목이
+   모두 `CollectedItems`로 들어있는지 확인한다.
+3. `hubone.application` 프로필로 요청해 애플리케이션 로그 안의 전화번호/비밀번호 패턴이 실제로
+   마스킹된 채 번들에 들어가는지(원문이 없는지) 직접 압축 해제해서 확인한다.
+4. 요청을 거부하고 어떤 파일도 생성/업로드되지 않는지 확인한다.
+5. `ServiceStatusRefresh` 원격조치를 승인해 결과(ResultJson)가 실제 서비스 상태를 반영하는지 확인한다.
+6. `HuboneServiceRestart`를 (점검 시간대에) 승인해 서비스가 실제로 재시작되고 `Completed`로 보고되는지 확인한다.
+7. Local Agent를 재시작한 뒤에도 승인 대기 목록이 `/local/support/pending-requests`에 그대로
+   남아있는지 확인한다(SQLite 저장소 검증).
+8. SaaS(Api 프로세스)를 잠시 내려도 이미 진행 중인 HUBONE 서비스/PBX/승인 흐름과 무관하게 로컬
+   운영이 계속되는지 확인한다 — Local Agent는 폴링에 실패할 뿐 다른 무엇도 건드리지 않는다.
+
+**서울프라임치과에서 개인정보 마스킹과 승인 흐름이 충분히 검증되기 전에는 베타 병원에 자동 진단
+수집 기능을 활성화하지 않는다.**
+
+---
+
 ## 운영 배포 시 반드시 변경해야 할 값
 
 `deploy/.env.example`과 `appsettings.Development.json`에 들어있는 값은 **전부 로컬 개발 전용**이다.
@@ -646,6 +804,8 @@ symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자�
 | Updater의 `UpdateSigningPublicKeyBase64` (3단계) | 위 개인키의 public key를 **API와 별개 경로로(out-of-band)** 배포. Device/Update Plan API로 동적 조회하지 않는다 |
 | `Updater:DatabaseBackupScriptPath` (3단계) | 로컬 개발 예시(`deploy/updater/hooks/backup.sh.example`)를 그대로 쓰지 말 것 — 실제 DB 자격증명을 안전하게 다루는 배포판 전용 스크립트로 교체 |
 | `hubone-updater` 서비스 계정의 systemctl 권한 (3단계) | "운영 권한(sudoers/polkit) 안내" 절 참고 — `hubone.service` stop/start 두 명령만 최소 권한으로 허용 |
+| `hubone-agent` 서비스 계정의 systemctl 권한 (4단계) | `HuboneServiceRestart`/`HuboneLocalAgentRestart`/`HuboneUpdaterRetryHealthCheck` 원격조치를 실행하려면 `hubone-agent`가 정확히 `systemctl restart {hubone,hubone-agent,hubone-updater}.service` 세 명령만 실행할 수 있게 sudoers/polkit로 제한해야 한다 — 3단계와 동일한 원칙(broad sudo 금지) |
+| Local Agent의 진단 로그 경로 (4단계) | `HuboneApplicationLogFilePath`/`LocalAgentLogFilePath`/`AsteriskLogFilePath`/`UpdaterAttemptLogFilePath`를 실제 배포판 경로로 채워야 `hubone.application`/`pbx.status`/`updater.failure` 프로필이 의미 있는 데이터를 수집한다(비워두면 안전하게 "수집 불가"로 제외될 뿐 오류는 아니다) |
 
 ---
 
@@ -714,6 +874,30 @@ symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자�
   않았다 — 2단계와 같은 이유로 초기 규모에서는 허용 가능한 위험으로 판단했다.
 - **(3단계)** `DeviceUpdateAttempt`처럼 2단계의 `UsageAlert`와 같은 이유로 `UpdateAlert`도 별도
   엔터티로 새로 만들었다 — 향후 범용 `AdminAlert`가 생기면 두 테이블을 함께 통합 검토해야 한다.
+- **(4단계)** 요구사항 명세는 `AdminAlert`/`DeviceIncident`가 이미 존재한다고 가정했지만, 이
+  코드베이스에는 둘 다 없다. `SupportAlert`를 `UsageAlert`/`UpdateAlert`와 같은 패턴으로 새로 만들었고,
+  `DiagnosticRequest.IncidentId`/`RemoteActionRequest.IncidentId`는 FK가 아닌 **느슨한 상관관계용
+  nullable Guid**로만 두었다(`DeviceIncident` 엔터티가 생기면 그때 FK로 승격 검토).
+- **(4단계)** 진단 번들 업로드는 3단계 `IArtifactStorage`를 그대로 재사용하되 **업로드 방향
+  presigned URL**을 새로 추가했다(release artifact는 다운로드 전용이었음). 같은 HMAC 키에서 파생하되
+  서명 payload에 `purpose`(`download`/`upload`)를 넣어 두 종류의 presigned URL이 서로 교차 사용될 수
+  없게 했다.
+- **(4단계)** `DiagnosticProfile.AllowedCollectorsJson`(DB)과 Local Agent의 `DiagnosticCollector`
+  내부 `ProfileCollectors` 매핑(코드)이 **같은 5개 프로필 목록을 나란히 유지**한다 — device가 "이
+  프로필에서 뭘 수집할 수 있는지" 조회하는 별도 API(`GET /api/devices/diagnostic-profiles`류)를
+  이번 단계에서는 만들지 않고 범위를 좁혔기 때문이다. 새 프로필을 추가하려면 이 두 곳을 함께 갱신해야
+  한다 — 다음 단계에서 프로필 카탈로그 조회 API로 통합하면 이 이중 관리를 없앨 수 있다.
+- **(4단계)** `RemoteActionCode`의 5개 값은 요구사항 명세의 dot-표기 문자열(`service.status.refresh`
+  등)이 아니라 C# enum 관례에 맞는 PascalCase(`ServiceStatusRefresh` 등)로 정의했다 — "임의 문자열이
+  아니라 고정된 허용목록"이라는 요구사항의 본질은 동일하게 지켜지며, enum 채택 자체가 문자열 오타/확장
+  실수를 컴파일 타임에 막아준다는 이점이 명세의 정확한 문자열 표기보다 크다고 판단했다.
+- **(4단계)** `pbx.ari_connection_status` collector는 이번 단계에서 항상 "수집 불가"로 제외된다 —
+  ARI 연결 상태는 `pbx` 서비스 프로세스 안에 있고 Local Agent가 그 프로세스 상태를 조회하는 경로가
+  아직 없기 때문이다(범위를 넘는 교차 서비스 연동). 통화 상세/전화번호/SIP 인증정보는 애초에 이
+  collector의 대상이 아니었으므로 이 제한이 안전성에 영향을 주지는 않는다.
+- **(4단계)** `hubone.local_agent_restart` 원격조치는 자기 자신을 재시작시키므로, 실행 결과를
+  **낙관적으로(재시작이 트리거됐다는 사실만)** 먼저 보고한 뒤 `systemctl restart`를 발화한다 — 재시작이
+  실제로 성공했는지의 최종 확인은 다음 heartbeat/ServiceStatusRefresh로 넘어간다.
 
 ---
 
@@ -721,12 +905,11 @@ symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자�
 
 - **Windows 클라이언트 자동 업데이트** — 이번 3단계는 Ubuntu 현장 서버(`hubone.service`)만 다룬다.
   `SoftwareRelease.Product`를 문자열로 두고 `DeviceType: WindowsClient`를 이미 열어둔 것이 연결점이다.
-- **사용자 승인형 상세 로그 수집** — 지금은 `DeviceUpdateAttempt.ErrorCode`/`ErrorMessageSafe`(안전한
-  요약)만 중앙에 남긴다. 병원 관리자가 명시적으로 승인했을 때만 상세 로그 번들을 업로드하는 기능은
-  `DiagnosticsBundleId` 필드만 미리 준비해뒀고 실제 수집/업로드 로직은 없다. 환자정보·메시지 원문·
-  비밀 설정 파일은 어떤 경우에도 자동 수집·업로드하지 않는다는 원칙을 유지해야 한다.
 - **결제/청구 연동** — PG 결제, 자동 청구, 세금계산서, 실제 결제 처리는 2단계와 마찬가지로 범위 밖이다.
   `RateCard`(2단계)의 "추정 비용" 표시만 존재하고 실제 청구로 연결되지 않는다.
+- **고객 설치 포털** — 병원이 스스로 가입/설치/구독 관리를 하는 셀프서비스 포털은 아직 없다(운영자가
+  admin API로 직접 tenant/site/device를 만드는 현재 흐름을 대체할 예정). 4단계 명세가 명시적으로
+  다음 단계로 남긴 항목이다.
 - 파괴적 DB migration의 expand/contract 수동 승인 워크플로 (지금은 "자동 migration에 파괴적 연산이
   없어야 한다"는 규칙만 `MigrationSafetyTests`로 강제 — 실제로 파괴적 변경이 필요할 때의 2단계 배포
   절차/승인 UI는 없음)
@@ -737,7 +920,13 @@ symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자�
 - 운영자 대시보드 UI, 병원 포털 인증 UI (현재는 Swagger + API만 제공)
 - mTLS/디바이스 인증서 기반 강화된 device 인증으로 전환
 - 실제 object storage(S3/Azure Blob) 연동 — 현재는 `IArtifactStorage`의 로컬 파일시스템 구현체만 존재
+  (release artifact와 4단계 진단 번들이 함께 이 인터페이스를 쓰므로, 교체 시 두 용도 모두 자동 이전됨)
 - `UsageMonthlySummary`/`UsageAuthorization`/`UpdatePlanService`의 온라인 판단 경로에 대한 명시적 행 잠금
+- **(4단계에서 넘어온 항목)** 진단 번들의 클라이언트 측 AES-256 봉투 암호화(현재는 TLS + private
+  storage + server-side encryption이 최소 보장선), `GET /api/devices/diagnostic-profiles` 같은
+  프로필 카탈로그 조회 API(현재는 Local Agent의 로컬 collector map과 중앙 DB 프로필을 나란히
+  수동 유지), `pbx.ari_connection_status` collector의 실제 구현(pbx 서비스와의 교차 연동 필요),
+  AI 기반 로그 분석/자동 원인 추정, Windows 클라이언트(HUBONE 데스크톱 앱)의 진단 수집 지원
 
 ---
 
@@ -746,7 +935,7 @@ symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자�
 ```bash
 cd hubone-control-plane
 dotnet build                      # 전체 솔루션 빌드 — 0 Warning / 0 Error 확인됨
-dotnet test                       # ControlPlane.Tests(60) + LocalAgent.Tests(17) + Updater.Tests(11) = 88 통과 확인됨
+dotnet test                       # ControlPlane.Tests(83) + LocalAgent.Tests(36) + Updater.Tests(11) = 130 통과 확인됨
 ```
 
 ### 완료 기준 테스트 매핑 — 1단계
@@ -813,6 +1002,29 @@ dotnet test                       # ControlPlane.Tests(60) + LocalAgent.Tests(17
 | 16 | 자동 migration이 backward-compatible 규칙을 위반하지 않음 | `MigrationSafetyTests.GeneratedMigrations_ContainNoDestructiveOperations` |
 | 17 | updater 로그/중앙 전송 데이터에 PII·secret 없음 | `UpdateEventShapeTests` (3건) |
 
+### 완료 기준 테스트 매핑 — 4단계
+
+| # | 요구사항 | 테스트 |
+|---|---|---|
+| 1 | 병원 승인 전에는 번들이 만들어지지 않는다 | `SupportDiagnosticFlowTests.UploadUrl_IsRejected_WhenRequestNotApproved` |
+| 2 | 거부/만료된 요청은 수집되지 않는다 | `SupportDiagnosticFlowTests.UploadUrl_IsRejected_ForTerminalNonApprovedStates` (Rejected/Expired) |
+| 3 | device는 자기 앞으로 온 요청만 본다 | `SupportDiagnosticFlowTests.PendingSupportRequests_OnlyReturnsRequestsForThatDevice` |
+| 4 | 번들 조회/접근은 tenant로 격리된다 | `SupportDiagnosticFlowTests.AdminBundleAccess_IsIsolatedByTenant` |
+| 5 | allowlist 밖 데이터는 애초에 수집되지 않는다 | `DiagnosticCollectorTests.CollectAsync_UnknownProfile_CollectsNothing` / `CollectAsync_SystemSnapshotProfile_OnlyCollectsAllowlistedComputedItems` |
+| 6 | 전화/이메일/토큰/비밀번호/SIP/DB 비밀번호 마스킹 | `RegexLogRedactorTests` (9건) |
+| 7 | 수집 실패/제외 파일은 안전한 사유로만 기록됨 | `DiagnosticCollectorTests.CollectAsync_UnavailableFileSources_AreExcludedWithSafeReasonCode` |
+| 8 | 번들에 환자명/전화번호/메시지/통화녹음이 없음 | `SupportEventShapeTests` (7개 타입) + `DiagnosticCollectorTests.CollectAsync_RedactsSecretsBeforeWritingToBundle_AndCountsAreSafe`(실제 마스킹 결과 확인) |
+| 9 | 체크섬 불일치 시 번들이 Available로 전환되지 않음 | `SupportDiagnosticFlowTests.Complete_WithMismatchedChecksum_DoesNotMakeBundleAvailable` |
+| 10 | 성공 업로드 후 로컬 임시 파일 삭제 | `DiagnosticCollectorTests.CollectAsync_ProducesZipAndManifest_ThenCleanupRemovesAllLocalArtifacts` |
+| 11 | SaaS 중단이 HUBONE/PBX/로컬 DB에 영향 없음 | `DiagnosticCollector`/`SupportRequestStore`가 `ControlPlaneApiClient`/네트워크에 의존하지 않고 동작함(위 `DiagnosticCollectorTests` 전반이 네트워크 없이 통과) — 1/3단계의 같은 원칙 재확인 |
+| 12 | 보존기간 만료 번들이 스토리지+DB에서 정리됨 | `SupportBundleCleanupTests.CleanupExpiredBundlesAsync_DeletesFromStorageAndMarksDbDeleted` |
+| 13 | 만료된 다운로드 URL은 사용할 수 없음 | `SupportDiagnosticFlowTests.DownloadToken_ExpiredSignature_IsRejected` |
+| 14 | 요청/승인/거부/업로드/다운로드URL발급/삭제 전체 감사 로그 | `SupportDiagnosticFlowTests.FullFlow_ProducesCompleteAuditTrail` |
+| 15 | `shell.execute`류 액션은 생성/실행될 수 없음 | `SupportDiagnosticFlowTests.RemoteAction_DisallowedActionCode_CannotBeCreated` (4개 금지 코드) |
+| 16 | 허용된 액션도 승인 전에는 차단됨 | `SupportDiagnosticFlowTests.RemoteAction_Complete_IsRejected_BeforeApprovalAndExecution` |
+| 17 | 원격조치가 임의 문자열을 shell에 넘기지 않음 | `RemoteActionAllowlistTests.RemoteActionCode_HasExactlyTheFiveApprovedValues` (enum 고정) + `RemoteActionExecutor`의 고정 switch/`ArgumentList` 구조 |
+| 18 | Local Agent 재시작 후에도 승인 대기 상태 유지 | `SupportRequestStoreTests` (3건 — 진단요청/원격조치/로컬상태 전이 각각 재시작 시뮬레이션) |
+
 ### Docker Compose 기동 검증
 
 이 환경에는 Docker가 설치되어 있지 않아 실제 `docker compose up`은 실행하지 못했다.
@@ -828,6 +1040,13 @@ systemd(`systemctl`)와 로컬 파일시스템(`/opt/hubone/...`)에 의존하�
 컨테이너 안에서 의미 있게 재현하기 어렵고, 이 3단계의 검증 대상은 Control Plane API 쪽이기 때문이다.
 Local Agent/Updater의 동작은 `Hubone.LocalAgent.Tests`/`Hubone.Updater.Tests`(진짜 파일시스템 사용)로
 검증했고, 실제 배포 검증은 위 "서울프라임치과 Internal ring 적용 절차"를 따른다.
+
+4단계(진단 번들)도 같은 이유로 별도 서비스/볼륨을 compose에 추가하지 않았다 — 진단 번들은
+`hubone_control_plane_artifacts` 볼륨을 release artifact와 공유(`diagnostics/` 네임스페이스)하므로
+API 컨테이너만으로 `AdminDiagnosticsController`/`DeviceSupportController` 흐름 전체(요청 생성 →
+승인 시뮬레이션 → presigned upload/download URL)를 검증할 수 있다. Local Agent 쪽 수집/redaction은
+`Hubone.LocalAgent.Tests`의 `DiagnosticCollectorTests`/`RegexLogRedactorTests`/`SupportRequestStoreTests`로
+검증했다.
 
 Docker가 있는 환경에서는 다음으로 API 쪽을 최종 검증할 것을 권장한다.
 

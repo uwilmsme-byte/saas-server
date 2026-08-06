@@ -138,6 +138,89 @@ public sealed class ControlPlaneApiClient
         await EnsureSuccessAsync(response, "update-attempt-complete", ct);
     }
 
+    // --- 4단계: 병원 승인형 원격 진단/안전한 원격 지원 ---
+
+    public async Task<PendingSupportRequestsResponse> GetPendingSupportRequestsAsync(Guid deviceId, string credential, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Get, "api/devices/support-requests");
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "support-requests", ct);
+        return (await response.Content.ReadFromJsonAsync<PendingSupportRequestsResponse>(cancellationToken: ct))!;
+    }
+
+    public Task UpdateDiagnosticStatusAsync(Guid deviceId, string credential, Guid requestId, DiagnosticRequestStatusUpdateRequest request, CancellationToken ct)
+        => PostNoContentAsync(deviceId, credential, $"api/devices/diagnostic-requests/{requestId}/status", request, "diagnostic-request-status", ct);
+
+    public async Task<DiagnosticUploadUrlResponse> CreateDiagnosticUploadUrlAsync(Guid deviceId, string credential, Guid requestId, DiagnosticUploadUrlRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"api/devices/diagnostic-requests/{requestId}/upload-url")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "diagnostic-request-upload-url", ct);
+        return (await response.Content.ReadFromJsonAsync<DiagnosticUploadUrlResponse>(cancellationToken: ct))!;
+    }
+
+    public async Task<DiagnosticCompleteResponse> CompleteDiagnosticAsync(Guid deviceId, string credential, Guid requestId, DiagnosticCompleteRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"api/devices/diagnostic-requests/{requestId}/complete")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "diagnostic-request-complete", ct);
+        return (await response.Content.ReadFromJsonAsync<DiagnosticCompleteResponse>(cancellationToken: ct))!;
+    }
+
+    public Task UpdateRemoteActionStatusAsync(Guid deviceId, string credential, Guid actionId, RemoteActionStatusUpdateRequest request, CancellationToken ct)
+        => PostNoContentAsync(deviceId, credential, $"api/devices/remote-actions/{actionId}/status", request, "remote-action-status", ct);
+
+    public async Task<RemoteActionCompleteResponse> CompleteRemoteActionAsync(Guid deviceId, string credential, Guid actionId, RemoteActionCompleteRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"api/devices/remote-actions/{actionId}/complete")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "remote-action-complete", ct);
+        return (await response.Content.ReadFromJsonAsync<RemoteActionCompleteResponse>(cancellationToken: ct))!;
+    }
+
+    /// <summary>presigned 업로드 URL로 진단 번들 바이트를 그대로 전송한다. device credential은 쓰지 않는다(서명된 URL 자체가 인증).</summary>
+    public async Task UploadDiagnosticBundleAsync(string uploadUrl, Stream content, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Put, new Uri(_http.BaseAddress!, uploadUrl))
+        {
+            Content = new StreamContent(content),
+        };
+        httpRequest.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            throw new ControlPlaneApiException("diagnostic-bundle-upload", response.StatusCode, body);
+        }
+    }
+
+    private async Task PostNoContentAsync<TRequest>(Guid deviceId, string credential, string path, TRequest body, string operationName, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, operationName, ct);
+    }
+
     private static void AddDeviceAuth(HttpRequestMessage request, Guid deviceId, string credential)
     {
         request.Headers.Add(DeviceAuthHeaders.DeviceId, deviceId.ToString());

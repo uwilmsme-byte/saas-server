@@ -46,6 +46,9 @@ services:
       ControlPlane__UpdateSigningKeySeedBase64: ${CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64:?Set CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64 in deploy/.env}
       ControlPlane__UpdateArtifactUrlTtlMinutes: ${CONTROLPLANE_UPDATE_ARTIFACT_URL_TTL_MINUTES:-15}
       ControlPlane__ArtifactStorageRootPath: /var/lib/hubone-control-plane/artifacts
+      # 4단계: 진단 요청/원격조치 기본 만료, 번들 정리 주기 — 비밀값이 아니므로 기본값만 두고 필요시 오버라이드.
+      ControlPlane__SupportRequestExpiryHours: ${CONTROLPLANE_SUPPORT_REQUEST_EXPIRY_HOURS:-72}
+      ControlPlane__BundleCleanupIntervalMinutes: ${CONTROLPLANE_BUNDLE_CLEANUP_INTERVAL_MINUTES:-60}
     volumes:
       - hubone_control_plane_artifacts:/var/lib/hubone-control-plane/artifacts
     ports:

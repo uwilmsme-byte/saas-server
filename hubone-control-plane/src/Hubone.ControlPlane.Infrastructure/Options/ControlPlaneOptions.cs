@@ -59,4 +59,21 @@ public sealed class ControlPlaneOptions
     /// 교체할 수 있도록 IArtifactStorage 인터페이스 뒤에 숨겨져 있다.
     /// </summary>
     public string ArtifactStorageRootPath { get; set; } = "/var/lib/hubone-control-plane/artifacts";
+
+    // --- 4단계: 병원 승인형 원격 진단/안전한 원격 지원 ---
+
+    /// <summary>진단/원격조치 요청의 기본 만료(시간). 기본 72시간.</summary>
+    public int SupportRequestExpiryHours { get; set; } = 72;
+
+    /// <summary>진단 번들 업로드 presigned URL의 유효기간(분). 기본 30분(대용량 업로드 고려, 다운로드보다 여유 있게).</summary>
+    public int DiagnosticUploadUrlTtlMinutes { get; set; } = 30;
+
+    /// <summary>진단 번들 다운로드 presigned URL의 유효기간(분). 기본 15분.</summary>
+    public int DiagnosticDownloadUrlTtlMinutes { get; set; } = 15;
+
+    /// <summary>보존기간이 지난 번들을 정리하는 백그라운드 작업 주기(분). 기본 60분.</summary>
+    public int BundleCleanupIntervalMinutes { get; set; } = 60;
+
+    /// <summary>승인 대기 상태가 이 시간(시)을 넘으면 ClinicApprovalPending24h 알림을 낸다.</summary>
+    public int SupportApprovalPendingAlertHours { get; set; } = 24;
 }

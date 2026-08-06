@@ -30,8 +30,28 @@ LocalAgent__UsageQueueBatchSize=50
 LocalAgent__UsageQueueRetentionDays=14
 LocalAgent__UsageQueueMaxPendingItems=20000
 
-# "/local/usage/*" API는 반드시 loopback에만 바인딩한다 — 0.0.0.0 등으로 바꾸지 말 것
-# (원격에서 사용량 판단을 호출/조작할 수 있게 되는 것과 같은 위험).
+# "/local/usage/*" 및 "/local/support/*" API는 반드시 loopback에만 바인딩한다 — 0.0.0.0 등으로 바꾸지 말 것
+# (원격에서 사용량 판단/진단 승인·원격조치 승인을 호출/조작할 수 있게 되는 것과 같은 위험).
 LocalAgent__LocalHttpListenAddress=127.0.0.1
 LocalAgent__LocalHttpPort=7089
 LocalAgent__LocalUsageAuthorizationTtlMinutes=10
+
+# --- 4단계: 병원 승인형 원격 진단/안전한 원격 지원 ---
+# 승인 대기 진단/원격조치 요청을 저장하는 로컬 SQLite — Local Agent 재시작 후에도 목록/상태가 유지된다.
+LocalAgent__SupportRequestDbPath=/var/lib/hubone-agent/support-requests.db
+LocalAgent__SupportPollIntervalSeconds=300
+
+# 진단 번들을 만드는 동안 쓰는 임시 디렉터리. 업로드 성공/실패와 무관하게 항상 정리된다.
+LocalAgent__DiagnosticTempDirectory=/var/lib/hubone-agent/diagnostic-tmp
+
+# 아래 로그 경로는 실제 HUBONE 배포판 경로에 맞춰 채운다. 비워두면 해당 collector는 "수집 불가"로
+# 안전하게 제외될 뿐, 오류로 처리되지 않는다.
+LocalAgent__HuboneApplicationLogFilePath=/opt/hubone/current/logs/hubone.log
+LocalAgent__LocalAgentLogFilePath=/var/log/hubone-agent/hubone-agent.log
+LocalAgent__AsteriskLogFilePath=/var/log/asterisk/full
+LocalAgent__UpdaterAttemptLogFilePath=/opt/hubone/shared/logs/updater/updater.log
+LocalAgent__DiagnosticCollectorMaxLines=2000
+
+# hubone.local_agent_restart / hubone.updater_retry_health_check 원격조치가 재시작시킬 unit 이름.
+LocalAgent__LocalAgentServiceUnitName=hubone-agent.service
+LocalAgent__UpdaterServiceUnitName=hubone-updater.service

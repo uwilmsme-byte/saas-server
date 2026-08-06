@@ -1,4 +1,5 @@
 using Hubone.ControlPlane.Domain;
+using Hubone.ControlPlane.Domain.Support;
 using Hubone.ControlPlane.Domain.Updates;
 using Hubone.ControlPlane.Domain.Usage;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,13 @@ public class ControlPlaneDbContext : DbContext
     public DbSet<DeviceUpdateAttempt> DeviceUpdateAttempts => Set<DeviceUpdateAttempt>();
     public DbSet<DeviceUpdateCommand> DeviceUpdateCommands => Set<DeviceUpdateCommand>();
     public DbSet<UpdateAlert> UpdateAlerts => Set<UpdateAlert>();
+
+    public DbSet<DiagnosticProfile> DiagnosticProfiles => Set<DiagnosticProfile>();
+    public DbSet<DiagnosticRequest> DiagnosticRequests => Set<DiagnosticRequest>();
+    public DbSet<DiagnosticBundle> DiagnosticBundles => Set<DiagnosticBundle>();
+    public DbSet<DiagnosticBundleAccessLog> DiagnosticBundleAccessLogs => Set<DiagnosticBundleAccessLog>();
+    public DbSet<RemoteActionRequest> RemoteActionRequests => Set<RemoteActionRequest>();
+    public DbSet<SupportAlert> SupportAlerts => Set<SupportAlert>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -234,6 +242,50 @@ public class ControlPlaneDbContext : DbContext
         });
 
         modelBuilder.Entity<UpdateAlert>(e =>
+        {
+            e.Property(x => x.AlertType).HasConversion<string>().HasMaxLength(64);
+            e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TenantId, x.DeviceId, x.AlertType, x.DedupeKey });
+        });
+
+        modelBuilder.Entity<DiagnosticProfile>(e =>
+        {
+            e.HasIndex(x => x.ProfileCode).IsUnique();
+        });
+
+        modelBuilder.Entity<DiagnosticRequest>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TenantId, x.DeviceId, x.Status });
+            e.HasIndex(x => x.ExpiresAtUtc);
+            // 병원 승인/원장 성격이 섞여 있어 Tenant/Device 삭제 정책과 독립적으로 남아야 하므로 FK 강제하지 않는다.
+        });
+
+        modelBuilder.Entity<DiagnosticBundle>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.DiagnosticRequestId).IsUnique(); // 요청당 번들 1개
+            e.HasIndex(x => new { x.TenantId, x.Status });
+            e.HasIndex(x => x.RetentionUntilUtc); // 만료 정리 스케줄러 조회용
+            e.HasIndex(x => x.StorageObjectKey).IsUnique();
+        });
+
+        modelBuilder.Entity<DiagnosticBundleAccessLog>(e =>
+        {
+            e.Property(x => x.ActorType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Action).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.DiagnosticBundleId, x.CreatedAtUtc });
+        });
+
+        modelBuilder.Entity<RemoteActionRequest>(e =>
+        {
+            e.Property(x => x.ActionCode).HasConversion<string>().HasMaxLength(64);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TenantId, x.DeviceId, x.Status });
+            e.HasIndex(x => x.ExpiresAtUtc);
+        });
+
+        modelBuilder.Entity<SupportAlert>(e =>
         {
             e.Property(x => x.AlertType).HasConversion<string>().HasMaxLength(64);
             e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(32);

@@ -47,4 +47,17 @@ public static class AuditActions
     public const string DeviceUpdateCommandIssued = "device_update_command.issued";
     public const string UpdateAttemptRolledBack = "update_attempt.rolled_back";
     public const string UpdateAttemptFailed = "update_attempt.failed";
+
+    public const string DiagnosticRequestCreated = "diagnostic_request.created";
+    public const string DiagnosticRequestCancelled = "diagnostic_request.cancelled";
+    public const string DiagnosticRequestApproved = "diagnostic_request.approved";
+    public const string DiagnosticRequestRejected = "diagnostic_request.rejected";
+    public const string DiagnosticBundleUploaded = "diagnostic_bundle.uploaded";
+    public const string DiagnosticBundleDownloadUrlIssued = "diagnostic_bundle.download_url_issued";
+    public const string DiagnosticBundleDeleted = "diagnostic_bundle.deleted";
+    public const string RemoteActionRequested = "remote_action.requested";
+    public const string RemoteActionApproved = "remote_action.approved";
+    public const string RemoteActionRejected = "remote_action.rejected";
+    public const string RemoteActionCancelled = "remote_action.cancelled";
+    public const string RemoteActionCompleted = "remote_action.completed";
 }

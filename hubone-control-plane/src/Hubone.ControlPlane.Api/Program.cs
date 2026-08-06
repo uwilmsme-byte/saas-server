@@ -1,10 +1,12 @@
 using Hubone.ControlPlane.Api.Auth;
+using Hubone.ControlPlane.Api.Workers;
 using Hubone.ControlPlane.Infrastructure.Options;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.ControlPlane.Infrastructure.Seed;
 using Hubone.ControlPlane.Infrastructure.Services;
 using Hubone.ControlPlane.Infrastructure.Services.Updates;
 using Hubone.ControlPlane.Infrastructure.Services.Usage;
+using Hubone.ControlPlane.Infrastructure.Services.Support;
 using Hubone.Shared.Crypto;
 using Hubone.Shared.Dto;
 using Microsoft.AspNetCore.Authentication;
@@ -54,6 +56,16 @@ builder.Services.AddSingleton<IArtifactStorage>(sp =>
     var rootPath = options.Value.ArtifactStorageRootPath;
     return new LocalFileArtifactStorage(options, rootPath);
 });
+
+// --- 4단계: 병원 승인형 원격 진단/안전한 원격 지원 (같은 IArtifactStorage를 diagnostics/ 네임스페이스로 재사용) ---
+builder.Services.AddScoped<ISupportAlertService, SupportAlertService>();
+builder.Services.AddScoped<IDiagnosticRequestService, DiagnosticRequestService>();
+builder.Services.AddScoped<IRemoteActionService, RemoteActionService>();
+builder.Services.AddScoped<IBundleCleanupService, BundleCleanupService>();
+if (!isTesting)
+{
+    builder.Services.AddHostedService<BundleCleanupWorker>();
+}
 
 // Ed25519 signer는 프로세스 전체에서 하나만 필요하다 (private key는 여기, Control Plane에만 존재).
 builder.Services.AddSingleton(_ =>

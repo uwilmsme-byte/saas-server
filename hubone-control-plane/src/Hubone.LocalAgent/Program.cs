@@ -11,7 +11,9 @@ using Hubone.LocalAgent.Security;
 using Hubone.LocalAgent.Services;
 using Hubone.LocalAgent.Usage;
 using Hubone.LocalAgent.Updates;
+using Hubone.LocalAgent.Support;
 using Hubone.Shared.Crypto;
+using Hubone.Shared.Support;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -97,8 +99,21 @@ builder.Services.AddHostedService<AgentWorker>();
 // --- 3단계: 안전한 원격 업데이트 (update plan 조회 + Updater와의 파일 인계) ---
 builder.Services.AddHostedService<UpdatePlanPollingWorker>();
 
+// --- 4단계: 병원 승인형 원격 진단/안전한 원격 지원 ---
+builder.Services.AddSingleton<ILogRedactor, RegexLogRedactor>();
+builder.Services.AddSingleton(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<LocalAgentOptions>>().Value;
+    var logger = sp.GetRequiredService<ILogger<SupportRequestStore>>();
+    return new SupportRequestStore(options, logger);
+});
+builder.Services.AddSingleton<DiagnosticCollector>();
+builder.Services.AddSingleton<RemoteActionExecutor>();
+builder.Services.AddHostedService<SupportPollingWorker>();
+
 var app = builder.Build();
 
 app.MapLocalUsageEndpoints();
+app.MapLocalSupportEndpoints();
 
 app.Run();

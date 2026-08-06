@@ -93,4 +93,36 @@ public sealed class LocalAgentOptions
 
     /// <summary>Updater가 진행 상태를 기록하는 공유 파일 — Local Agent가 관찰해 중앙에 전달한다.</summary>
     public string UpdateProgressHandoffFilePath { get; set; } = "/opt/hubone/shared/update-progress.json";
+
+    // --- 4단계: 병원 승인형 원격 진단/안전한 원격 지원 ---
+
+    /// <summary>진단/원격조치 대기 요청을 저장하는 SQLite 파일. 재시작 후에도 승인 대기 상태가 유지된다.</summary>
+    public string SupportRequestDbPath { get; set; } = "/var/lib/hubone-agent/support-requests.db";
+
+    /// <summary>중앙에 새 지원 요청이 있는지 확인하는 주기(초).</summary>
+    public int SupportPollIntervalSeconds { get; set; } = 300;
+
+    /// <summary>진단 번들을 만드는 동안 사용할 임시 디렉터리. 업로드 성공 직후 항상 삭제한다.</summary>
+    public string DiagnosticTempDirectory { get; set; } = "/var/lib/hubone-agent/diagnostic-tmp";
+
+    /// <summary>HUBONE 애플리케이션 로그 파일 경로(hubone.application_log collector가 읽는다).</summary>
+    public string? HuboneApplicationLogFilePath { get; set; }
+
+    /// <summary>Local Agent 자신의 로그 파일 경로(hubone.local_agent_log collector).</summary>
+    public string? LocalAgentLogFilePath { get; set; }
+
+    /// <summary>Asterisk 로그 파일 경로(pbx.asterisk_error_log collector) — 통화 상세/전화번호는 여기서도 마스킹된다.</summary>
+    public string? AsteriskLogFilePath { get; set; }
+
+    /// <summary>Hubone.Updater 시도 로그 파일 경로(updater.attempt_log collector).</summary>
+    public string? UpdaterAttemptLogFilePath { get; set; }
+
+    /// <summary>수집원 텍스트 파일에서 읽어올 최대 줄 수(collector 공통 상한, RedactionPolicy.MaxLines와 별개).</summary>
+    public int DiagnosticCollectorMaxLines { get; set; } = 2000;
+
+    /// <summary>hubone-agent 자신을 재시작할 때 사용할 systemd unit 이름(hubone.local_agent_restart action).</summary>
+    public string LocalAgentServiceUnitName { get; set; } = "hubone-agent.service";
+
+    /// <summary>hubone.updater.retry_health_check action이 재시작시킬 unit 이름.</summary>
+    public string UpdaterServiceUnitName { get; set; } = "hubone-updater.service";
 }

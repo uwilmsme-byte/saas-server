@@ -1,4 +1,5 @@
 using Hubone.ControlPlane.Domain;
+using Hubone.ControlPlane.Domain.Support;
 using Hubone.ControlPlane.Domain.Usage;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.Shared.Entitlements;
@@ -57,6 +58,7 @@ public static class SeedData
 
         SeedUsageCatalogAndPlan(db);
         SeedUpdateRings(db);
+        SeedDiagnosticProfiles(db);
 
         await db.SaveChangesAsync(ct);
 
@@ -126,5 +128,64 @@ public static class SeedData
             new Hubone.ControlPlane.Domain.Updates.UpdateRing { Name = "Internal", Description = "서울프라임치과 검증용", SortOrder = 0 },
             new Hubone.ControlPlane.Domain.Updates.UpdateRing { Name = "Beta", Description = "초기 베타 병원", SortOrder = 1 },
             new Hubone.ControlPlane.Domain.Updates.UpdateRing { Name = "Stable", Description = "일반 설치 병원", SortOrder = 2 });
+    }
+
+    /// <summary>4단계: 5개 사전 정의 진단 수집 프로필. "폴더 전체 수집"은 이 카탈로그 밖에 있어 애초에 불가능하다.</summary>
+    private static void SeedDiagnosticProfiles(ControlPlaneDbContext db)
+    {
+        db.DiagnosticProfiles.AddRange(
+            new DiagnosticProfile
+            {
+                ProfileCode = "system.snapshot",
+                DisplayName = "시스템 스냅샷",
+                Description = "OS/디스크/메모리/네트워크 등 기본 시스템 상태 요약.",
+                DefaultRetentionDays = 7,
+                MaxRetentionDays = 30,
+                MaxBundleSizeBytes = 10 * 1024 * 1024,
+                AllowedCollectorsJson = "[\"system.disk_usage\",\"system.memory\",\"system.network_interfaces\",\"system.os_version\"]",
+            },
+            new DiagnosticProfile
+            {
+                ProfileCode = "hubone.application",
+                DisplayName = "HUBONE 애플리케이션 로그",
+                Description = "HUBONE 서버/Local Agent 애플리케이션 로그(마스킹 적용, 최근 구간).",
+                DefaultRetentionDays = 7,
+                MaxRetentionDays = 30,
+                MaxBundleSizeBytes = 50 * 1024 * 1024,
+                AllowedCollectorsJson = "[\"hubone.application_log\",\"hubone.local_agent_log\",\"hubone.startup_checks\"]",
+            },
+            new DiagnosticProfile
+            {
+                ProfileCode = "pbx.status",
+                DisplayName = "PBX 상태",
+                Description = "Asterisk/ARI 연결 상태 및 오류 레벨 로그(통화 상세/전화번호/녹취/SIP 인증정보 제외).",
+                DefaultRetentionDays = 7,
+                MaxRetentionDays = 30,
+                MaxBundleSizeBytes = 30 * 1024 * 1024,
+                AllowedCollectorsJson = "[\"pbx.ari_connection_status\",\"pbx.asterisk_error_log\"]",
+            },
+            new DiagnosticProfile
+            {
+                ProfileCode = "updater.failure",
+                DisplayName = "업데이트 실패 진단",
+                Description = "Hubone.Updater 실패/롤백 로그 및 preflight/healthcheck 결과.",
+                DefaultRetentionDays = 14,
+                MaxRetentionDays = 30,
+                MaxBundleSizeBytes = 30 * 1024 * 1024,
+                AllowedCollectorsJson = "[\"updater.attempt_log\",\"updater.healthcheck_result\",\"updater.preflight_result\"]",
+            },
+            new DiagnosticProfile
+            {
+                ProfileCode = "full.safe.bundle",
+                DisplayName = "전체 안전 번들",
+                Description = "위 4개 프로필을 모두 포함한 종합 번들(그래도 allowlist 밖 데이터는 수집하지 않음).",
+                DefaultRetentionDays = 7,
+                MaxRetentionDays = 30,
+                MaxBundleSizeBytes = 80 * 1024 * 1024,
+                AllowedCollectorsJson = "[\"system.disk_usage\",\"system.memory\",\"system.network_interfaces\",\"system.os_version\"," +
+                    "\"hubone.application_log\",\"hubone.local_agent_log\",\"hubone.startup_checks\"," +
+                    "\"pbx.ari_connection_status\",\"pbx.asterisk_error_log\"," +
+                    "\"updater.attempt_log\",\"updater.healthcheck_result\",\"updater.preflight_result\"]",
+            });
     }
 }

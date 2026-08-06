@@ -40,12 +40,55 @@ public sealed class LocalFileArtifactStorage : IArtifactStorage
     public string CreatePresignedDownloadUrl(string storageKey, TimeSpan ttl)
     {
         var expiresAtUnixSeconds = DateTimeOffset.UtcNow.Add(ttl).ToUnixTimeSeconds();
-        var signature = Sign(storageKey, expiresAtUnixSeconds);
+        var signature = Sign("download", storageKey, expiresAtUnixSeconds);
         var encodedKey = Uri.EscapeDataString(storageKey);
         return $"/api/devices/artifacts/download?key={encodedKey}&exp={expiresAtUnixSeconds}&sig={signature}";
     }
 
     public bool TryValidateDownloadToken(string storageKey, long expiresAtUnixSeconds, string signatureBase64Url, out string reason)
+        => TryValidateToken("download", storageKey, expiresAtUnixSeconds, signatureBase64Url, out reason);
+
+    public Stream OpenRead(string storageKey) => File.OpenRead(ResolvePath(storageKey));
+
+    public long GetLength(string storageKey) => new FileInfo(ResolvePath(storageKey)).Length;
+
+    public string BuildKey(params string[] segments)
+    {
+        var safeSegments = segments.Select(s => s.Replace("..", string.Empty).Trim('/', '\\'));
+        return string.Join('/', safeSegments);
+    }
+
+    public string CreatePresignedUploadUrl(string storageKey, TimeSpan ttl)
+    {
+        var expiresAtUnixSeconds = DateTimeOffset.UtcNow.Add(ttl).ToUnixTimeSeconds();
+        var signature = Sign("upload", storageKey, expiresAtUnixSeconds);
+        var encodedKey = Uri.EscapeDataString(storageKey);
+        return $"/api/devices/artifacts/upload?key={encodedKey}&exp={expiresAtUnixSeconds}&sig={signature}";
+    }
+
+    public bool TryValidateUploadToken(string storageKey, long expiresAtUnixSeconds, string signatureBase64Url, out string reason)
+        => TryValidateToken("upload", storageKey, expiresAtUnixSeconds, signatureBase64Url, out reason);
+
+    public async Task SaveByKeyAsync(string storageKey, Stream content, CancellationToken ct = default)
+    {
+        var path = ResolvePath(storageKey);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using var file = File.Create(path);
+        await content.CopyToAsync(file, ct);
+    }
+
+    public bool Exists(string storageKey) => File.Exists(ResolvePath(storageKey));
+
+    public void Delete(string storageKey)
+    {
+        var path = ResolvePath(storageKey);
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+    }
+
+    private bool TryValidateToken(string purpose, string storageKey, long expiresAtUnixSeconds, string signatureBase64Url, out string reason)
     {
         if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expiresAtUnixSeconds)
         {
@@ -53,7 +96,7 @@ public sealed class LocalFileArtifactStorage : IArtifactStorage
             return false;
         }
 
-        var expected = Sign(storageKey, expiresAtUnixSeconds);
+        var expected = Sign(purpose, storageKey, expiresAtUnixSeconds);
         if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(signatureBase64Url)))
         {
             reason = "SIGNATURE_INVALID";
@@ -64,14 +107,11 @@ public sealed class LocalFileArtifactStorage : IArtifactStorage
         return true;
     }
 
-    public Stream OpenRead(string storageKey) => File.OpenRead(ResolvePath(storageKey));
-
-    public long GetLength(string storageKey) => new FileInfo(ResolvePath(storageKey)).Length;
-
-    private string Sign(string storageKey, long expiresAtUnixSeconds)
+    // purpose(다운로드/업로드)를 서명에 포함시켜, 한 종류의 presigned URL을 다른 용도로 재사용할 수 없게 한다.
+    private string Sign(string purpose, string storageKey, long expiresAtUnixSeconds)
     {
         using var hmac = new HMACSHA256(_hmacKey);
-        var payload = Encoding.UTF8.GetBytes($"{storageKey}|{expiresAtUnixSeconds}");
+        var payload = Encoding.UTF8.GetBytes($"{purpose}|{storageKey}|{expiresAtUnixSeconds}");
         var hash = hmac.ComputeHash(payload);
         return Convert.ToBase64String(hash).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }

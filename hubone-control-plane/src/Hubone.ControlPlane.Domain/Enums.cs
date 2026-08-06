@@ -195,3 +195,85 @@ public enum UpdateAlertSeverity
     Warning,
     Critical
 }
+
+/// <summary>
+/// 진단 요청/원격 조치 요청이 공유하는 승인 흐름 상태. 병원 승인(AwaitingClinicApproval→Approved/Rejected)
+/// 없이는 Collecting/Executing으로 넘어가지 않는다 — 이 순서 자체가 4단계의 핵심 안전장치다.
+/// </summary>
+public enum DiagnosticRequestStatus
+{
+    Requested,
+    DeliveredToDevice,
+    AwaitingClinicApproval,
+    Approved,
+    Rejected,
+    Collecting,
+    Uploading,
+    Completed,
+    Expired,
+    Failed,
+    Cancelled
+}
+
+public enum DiagnosticBundleStatus
+{
+    Available,
+    Deleted,
+    Expired,
+    Corrupted
+}
+
+public enum DiagnosticAccessAction
+{
+    Listed,
+    DownloadUrlIssued,
+    Downloaded,
+    Deleted
+}
+
+public enum RemoteActionStatus
+{
+    Requested,
+    DeliveredToDevice,
+    AwaitingClinicApproval,
+    Approved,
+    Rejected,
+    Executing,
+    Completed,
+    Failed,
+    Cancelled,
+    Expired
+}
+
+/// <summary>
+/// 허용된 원격 조치 전체 목록. 이 enum에 없는 문자열은 애초에 RemoteActionRequest를 만들 수 없다 —
+/// 문자열을 shell command로 바로 실행하는 경로 자체가 존재하지 않는다.
+/// </summary>
+public enum RemoteActionCode
+{
+    ServiceStatusRefresh,
+    HuboneServiceRestart,
+    HuboneLocalAgentRestart,
+    HuboneUpdaterRetryHealthCheck,
+    UpdatePlanCheck
+}
+
+public enum SupportAlertType
+{
+    ClinicApprovalPending24h,
+    RequestExpired,
+    CollectionOrUploadFailed,
+    ChecksumVerificationFailed,
+    RetentionDeletionFailed,
+    RemoteActionExecutionFailed,
+    RemoteActionRepeatedFailure,
+    BundleSizeExceeded,
+    RedactionViolationDetected,
+}
+
+public enum SupportAlertSeverity
+{
+    Info,
+    Warning,
+    Critical
+}
