@@ -102,6 +102,42 @@ public sealed class ControlPlaneApiClient
         return (await response.Content.ReadFromJsonAsync<UsageAuthorizationResponse>(cancellationToken: ct))!;
     }
 
+    // --- 3단계: 안전한 원격 업데이트 ---
+
+    public async Task<UpdatePlanResponse> GetUpdatePlanAsync(Guid deviceId, string credential, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Get, "api/devices/update-plan");
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "update-plan", ct);
+        return (await response.Content.ReadFromJsonAsync<UpdatePlanResponse>(cancellationToken: ct))!;
+    }
+
+    public async Task ReportUpdateProgressAsync(Guid deviceId, string credential, Guid attemptId, UpdateAttemptProgressRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"api/devices/update-attempts/{attemptId}/progress")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "update-attempt-progress", ct);
+    }
+
+    public async Task ReportUpdateCompleteAsync(Guid deviceId, string credential, Guid attemptId, UpdateAttemptCompleteRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"api/devices/update-attempts/{attemptId}/complete")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "update-attempt-complete", ct);
+    }
+
     private static void AddDeviceAuth(HttpRequestMessage request, Guid deviceId, string credential)
     {
         request.Headers.Add(DeviceAuthHeaders.DeviceId, deviceId.ToString());

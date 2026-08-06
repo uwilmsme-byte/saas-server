@@ -42,8 +42,15 @@ services:
       ControlPlane__DefaultEntitlementTtlDays: ${CONTROLPLANE_DEFAULT_ENTITLEMENT_TTL_DAYS:-35}
       ControlPlane__SigningKeySeedBase64: ${CONTROLPLANE_SIGNING_KEY_SEED_BASE64:?Set CONTROLPLANE_SIGNING_KEY_SEED_BASE64 in deploy/.env}
       ControlPlane__AdminApiKey: ${CONTROLPLANE_ADMIN_API_KEY:?Set CONTROLPLANE_ADMIN_API_KEY in deploy/.env}
+      # 3단계: entitlement 서명 키와 완전히 분리된 별도 키 — release manifest 서명 전용.
+      ControlPlane__UpdateSigningKeySeedBase64: ${CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64:?Set CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64 in deploy/.env}
+      ControlPlane__UpdateArtifactUrlTtlMinutes: ${CONTROLPLANE_UPDATE_ARTIFACT_URL_TTL_MINUTES:-15}
+      ControlPlane__ArtifactStorageRootPath: /var/lib/hubone-control-plane/artifacts
+    volumes:
+      - hubone_control_plane_artifacts:/var/lib/hubone-control-plane/artifacts
     ports:
       - "${API_PORT:-8080}:8080"
 
 volumes:
   hubone_control_plane_pgdata:
+  hubone_control_plane_artifacts:

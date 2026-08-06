@@ -10,6 +10,11 @@
 # 함께 띄운다. HUBONE 앱 등 같은 서버의 다른 프로세스가 유료 기능 호출 전 사용 가능 여부를 물어보는
 # 용도이며, 절대 0.0.0.0 등 외부 인터페이스로 노출하면 안 된다(LocalAgent__LocalHttpListenAddress 참고).
 #
+# 3단계(안전한 원격 업데이트) 추가: 이 에이전트가 spec 문서의 "hubone-local-agent.service"에 해당한다
+# (이름은 1단계 때 정한 hubone-agent.service를 그대로 유지). update plan을 주기적으로 조회해
+# /opt/hubone/shared/update-plan.json에 기록하고 hubone-updater.service(별도 서비스, 실제 파일 교체
+# 담당)의 진행 상태 파일을 관찰해 중앙에 보고한다 — 이 서비스 자체는 파일을 교체하지 않는다.
+#
 # 설치 예:
 #   sudo useradd --system --no-create-home --shell /usr/sbin/nologin hubone
 #   sudo mkdir -p /opt/hubone-agent /etc/hubone-agent /var/lib/hubone-agent
@@ -39,7 +44,7 @@ EnvironmentFile=/etc/hubone-agent/environment
 # 최소 권한 원칙: 이 서비스는 원격 쉘도, 임의 명령 실행 기능도 갖지 않는다.
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/etc/hubone-agent /var/lib/hubone-agent
+ReadWritePaths=/etc/hubone-agent /var/lib/hubone-agent /opt/hubone/shared
 ProtectHome=true
 
 [Install]

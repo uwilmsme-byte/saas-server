@@ -35,4 +35,16 @@ public static class AuditActions
     public const string UsageOfflineEmergencyAllowanceExceeded = "usage.offline_emergency_allowance.exceeded";
     public const string TenantPortalApiKeyIssued = "tenant_portal_api_key.issued";
     public const string TenantPortalApiKeyRevoked = "tenant_portal_api_key.revoked";
+
+    public const string ReleaseCreated = "release.created";
+    public const string ReleasePublished = "release.published";
+    public const string ReleaseWithdrawn = "release.withdrawn";
+    public const string DeploymentCreated = "deployment.created";
+    public const string DeploymentPaused = "deployment.paused";
+    public const string DeploymentResumed = "deployment.resumed";
+    public const string DeploymentCancelled = "deployment.cancelled";
+    public const string DeviceUpdatePolicyChanged = "device_update_policy.changed";
+    public const string DeviceUpdateCommandIssued = "device_update_command.issued";
+    public const string UpdateAttemptRolledBack = "update_attempt.rolled_back";
+    public const string UpdateAttemptFailed = "update_attempt.failed";
 }

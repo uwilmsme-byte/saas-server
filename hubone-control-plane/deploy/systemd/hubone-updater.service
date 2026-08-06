@@ -1,0 +1,44 @@
+# HUBONE Updater — 업데이트 다운로드/검증/전환/health check/rollback 전담 서비스.
+#
+# hubone.service(진료실 실사용 앱)와 완전히 분리된 별도 프로세스다. 이 서비스가 죽거나 SaaS가
+# 죽어도 hubone.service는 계속 실행된다 — Updater는 오직 "다음 업데이트를 준비/적용"하는 역할만 한다.
+#
+# 이 서비스는 중앙과 직접 통신하지 않는다(device credential을 갖지 않음) — Local Agent가 남긴
+# /opt/hubone/shared/update-plan.json을 읽고, 진행 상태를 /opt/hubone/shared/update-progress.json에
+# 쓰면 Local Agent가 그걸 관찰해 중앙에 보고한다.
+#
+# 설치 예:
+#   sudo useradd --system --no-create-home --shell /usr/sbin/nologin hubone   # hubone-agent.service와 동일 계정 재사용 가능
+#   sudo mkdir -p /opt/hubone/{releases,staging,shared,shared/backups,shared/logs/updater,shared/hooks}
+#   sudo chown -R hubone:hubone /opt/hubone
+#   sudo cp deploy/systemd/hubone-updater.service /etc/systemd/system/
+#   sudo cp deploy/updater/environment.example /etc/hubone-updater/environment
+#   # /etc/hubone-updater/environment 값을 실제 배포용으로 수정 (특히 UpdateSigningPublicKeyBase64)
+#   # /opt/hubone/shared/hooks/backup.sh 를 실제 DB backup 스크립트로 채운다 (HUBONE 배포판이 제공)
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now hubone-updater.service
+
+[Unit]
+Description=HUBONE Updater (safe remote update + automatic rollback)
+After=network-online.target hubone-agent.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=hubone
+Group=hubone
+WorkingDirectory=/opt/hubone-updater
+ExecStart=/usr/bin/dotnet /opt/hubone-updater/Hubone.Updater.dll
+Restart=always
+RestartSec=15
+EnvironmentFile=/etc/hubone-updater/environment
+
+# 최소 권한: systemctl로 hubone.service만 제어할 수 있으면 되고(sudoers에서 명령을 제한하는 것을 권장),
+# 그 외 임의 shell 명령이나 broad sudo를 부여하지 않는다. symlink 전환/파일 쓰기는 /opt/hubone 아래로만 제한.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/hubone
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

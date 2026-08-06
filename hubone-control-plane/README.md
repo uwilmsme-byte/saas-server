@@ -1,4 +1,4 @@
-# HUBONE SaaS Control Plane — 1~2단계
+# HUBONE SaaS Control Plane — 1~3단계
 
 병원 현장 설치형 HUBONE(서버+데스크톱 앱)과 별도로 동작하는 중앙 Control Plane.
 
@@ -6,18 +6,24 @@
 - **2단계**: 기능별 사용량 계량, 병원별 월 포함량/한도/오프라인 emergency allowance, 사용 전
   Usage Authorization, Local Agent의 내구성 있는 오프라인 usage 큐, 운영자/병원용 사용량 조회 API,
   사용량 알림, 가격표(RateCard) 버전 관리 준비
+- **3단계**: 서명된 릴리스 등록·점진 배포(Internal→Beta→Stable), 별도 `Hubone.Updater` 서비스에 의한
+  immutable release 전환 + 자동 health check + 자동 rollback, DB backward-compatible 정책 강제,
+  업데이트 이력·진행 상태의 중앙 보고
 
 **핵심 원칙**: 병원 현장은 인터넷/중앙 SaaS/구독 결제 상태와 무관하게 항상 동작해야 한다.
 이 리포지토리는 그 원칙을 지키기 위해 다음을 강제한다.
 
 - 중앙은 병원 데이터(환자명, 전화번호, 메시지, 통화, 진료 기록)를 절대 저장/전송받지 않는다.
-- `core.local_operations` 기능은 어떤 상황(중앙 장애, 서명 검증 실패, 구독 만료, 캐시 없음, 사용량 초과)에서도 항상 활성으로 평가된다.
+- `core.local_operations` 기능은 어떤 상황(중앙 장애, 서명 검증 실패, 구독 만료, 캐시 없음, 사용량 초과, 업데이트 실패)에서도 항상 활성으로 평가된다.
 - entitlement 만료 후 기본 30일 grace 기간 동안 구독 기능이 유지되고, grace 이후에도 로컬 핵심 기능은 잠기지 않는다.
-- 중앙 → 병원 장비로의 접속 경로는 존재하지 않는다. 항상 Local Agent가 outbound HTTPS로만 접속한다.
+- 중앙 → 병원 장비로의 접속 경로는 존재하지 않는다. 항상 Local Agent/Updater가 outbound HTTPS(또는 로컬 파일)로만 정보를 주고받는다.
 - 원격 쉘, 임의 명령 실행 기능은 없다.
 - **(2단계)** 중앙이 대신 결제/중계하는 유료 기능은 중앙 접속이 끊기면 사용할 수 없다. 병원이 자체
   API key로 직접 쓰는 외부 서비스는 애초에 이 체계를 거치지 않으므로 영향받지 않는다 (자세한 내용은
   "오프라인 정책 차등" 절 참고).
+- **(3단계)** 실행 중인 HUBONE 앱은 자기 자신의 파일을 절대 수정하지 않는다. 업데이트는 별도 프로세스
+  (`Hubone.Updater`)가 immutable release 디렉터리 + 원자적 symlink 전환으로만 수행하며, Updater나
+  중앙 SaaS가 죽어도 현재 실행 중인 HUBONE/PBX는 계속 동작한다.
 
 ## 이번 단계에서 구현한 것 / 하지 않은 것
 
@@ -32,10 +38,19 @@ Docker Compose 개발환경.
 50/80/100% 및 오프라인 emergency allowance 초과, 큐 동기화 정체), 가격표 버전 관리(`RateCard`) +
 단순 추정 초과 비용.
 
+**구현함(3단계)**: 서명된 릴리스 등록·발행(`SoftwareRelease`, Ed25519 — entitlement/usage와
+별개 키), 점진 배포 ring(`UpdateRing`: Internal/Beta/Stable) + `Deployment`, 장비별 정책
+(`DeviceUpdatePolicy`: maintenance window, 자동/수동 승인, 최대 연기일), 서명된 update plan API,
+별도 `Hubone.Updater` 서비스(SQLite/systemd 아닌 순수 파일 상태 머신)가 담당하는 다운로드→검증→
+사전점검(통화 수, 디스크, DB backup, schema 호환)→정상종료→원자적 symlink 전환→health check→
+성공/실패 시 자동 rollback, crash-safe `update-state.json`을 통한 전원장애 복구, `DeviceUpdateAttempt`
+이력 및 운영자 API, release publishing CLI(`Hubone.ReleaseTool`).
+
 **구현하지 않음** (요구사항에 따라 범위 밖):
-PG 결제·자동 청구·세금계산서, 실제 결제 처리, 실제 원격 업데이트/롤백 실행, 원격 쉘/임의 명령
-실행, 환자 정보·통화 녹취·메시지 본문·진료 데이터의 중앙 전송, 클라우드 AI 공급자별 실제 API 호출
-구현, Windows 클라이언트 자동 업데이트, 사용량 급증 AI 탐지(초기엔 규칙 기반 임계치만).
+PG 결제·자동 청구·세금계산서, 실제 결제 처리, Windows 클라이언트 자동 업데이트, OS/커널/드라이버/Asterisk
+패키지 업데이트, 원격 쉘/임의 명령 실행, 환자 정보·통화 녹취·메시지 본문·진료 데이터의 중앙 전송,
+클라우드 AI 공급자별 실제 API 호출 구현, 사용량 급증 AI 탐지(초기엔 규칙 기반 임계치만), 파괴적 DB migration
+자동 실행(정책만 강제 — 실제 파괴적 변경은 범위 밖).
 
 ---
 
@@ -56,32 +71,55 @@ hubone-control-plane/
       Usage/                         UsageServiceCatalog/UsagePlanAllowance/TenantUsagePolicy/
                                       UsageEvent/UsageMonthlySummary/UsageAuthorization/UsageAlert/
                                       RateCard/RateCardItem/TenantPortalApiKey
+      Updates/                       SoftwareRelease/UpdateRing/DeviceUpdatePolicy/Deployment/
+                                      DeviceUpdateAttempt/DeviceUpdateCommand/UpdateAlert
     Hubone.ControlPlane.Infrastructure/
-      Persistence/                   EF Core DbContext, PostgreSQL 마이그레이션 2개(1단계+2단계)
+      Persistence/                   EF Core DbContext, PostgreSQL 마이그레이션 3개(1~3단계)
       Services/                      entitlement 발급, audit log
       Services/Usage/                정책 병합(UsagePolicyResolver), idempotent 원장 반영
                                       (UsageEventIngestionService), 월별 집계(UsageSummaryService),
                                       임계치 알림(UsageAlertService), 온라인 authorize/complete
                                       (UsageAuthorizationService), entitlement 게이팅(UsageEntitlementGate)
-      Seed/                          seed data (1단계 + 2단계 usage catalog/plan/rate card)
+      Services/Updates/              릴리스 발행(ReleaseService, artifact 해시/manifest/서명은
+                                      서버가 계산), update plan 계산(UpdatePlanService), 로컬 파일
+                                      기반 artifact storage(LocalFileArtifactStorage), 업데이트 알림
+      Seed/                          seed data (1~2단계 + 3단계 update ring 3종)
     Hubone.ControlPlane.Api/
       Auth/                          Admin API key, Device credential, TenantPortalApiKey 3개 스킴
       Controllers/                   Admin/Devices(1단계) + AdminUsage/DeviceUsage/PortalUsage(2단계)
+                                      + AdminReleases/AdminDeployments/AdminDeviceUpdates/DeviceUpdate/
+                                      ArtifactDownload(3단계)
     Hubone.LocalAgent/                Worker Service + loopback 전용 ASP.NET Core 미니멀 API
       AgentWorker.cs                 enroll/heartbeat/entitlement 갱신 (usage 큐 요약을 heartbeat에 포함)
       Usage/                         UsageQueueStore(SQLite 내구 큐), LocalUsagePolicyCacheStore,
                                       LocalUsageAuthorizationService(온라인 우선, 오프라인 폴백),
                                       UsageQueueSyncWorker, "/local/usage/*" 엔드포인트
+      Updates/UpdatePlanPollingWorker  update plan을 조회해 로컬 공유 파일로 Updater에 인계,
+                                      Updater 진행 상태 파일을 관찰해 중앙에 보고 (중앙 통신은 이 클래스만)
+    Hubone.Updater/                   3단계 핵심 — 별도 Worker Service, device credential을 갖지 않음
+      Abstractions/                  ISystemdServiceController/ICallActivityChecker(Asterisk 읽기전용)/
+                                      IReleaseFileSystem(immutable release + 원자적 symlink 전환)/
+                                      IDatabaseBackupService(외부 스크립트 훅)/IHealthChecker
+      Orchestration/UpdateOrchestrator  다운로드→검증→사전점검→백업→종료→전환→시작→health check→
+                                      (실패 시)자동 rollback 상태 머신 + 전원장애 복구
+      State/UpdateStateStore         crash-safe update-state.json (임시파일 쓰고 rename)
+    Hubone.ReleaseTool/                릴리스 발행 CLI (얇은 클라이언트 — 서명 키를 갖지 않음)
   tests/
     Hubone.ControlPlane.Tests/        Api 통합 테스트(WebApplicationFactory) + Evaluator 단위 테스트
-                                       (1단계 20개 + 2단계 24개 = 44개)
+                                       (1단계 20 + 2단계 24 + 3단계 16 = 60개)
     Hubone.LocalAgent.Tests/          캐시 서명 검증, backoff, API 클라이언트 복원력, usage 큐/오프라인
-                                       authorization 테스트 (1단계 8개 + 2단계 9개 = 17개)
+                                       authorization 테스트 (1단계 8 + 2단계 9 = 17개)
+    Hubone.Updater.Tests/             실제 파일시스템(symlink 전환) + fake systemd/Asterisk/backup/
+                                       health check로 구성한 통합 테스트 (3단계 11개)
   deploy/
-    docker-compose.yml                PostgreSQL + Api 로컬 개발환경
+    docker-compose.yml                PostgreSQL + Api 로컬 개발환경 (artifact storage 볼륨 포함)
     .env.example                      환경변수 예시 (실제 비밀값 아님, 개발 전용 키 포함)
+    systemd/hubone.service            HUBONE 앱 자체가 따라야 할 unit 계약 예시(참고용)
     systemd/hubone-agent.service      Local Agent systemd unit 예시
-    local-agent/environment.example   Local Agent EnvironmentFile 예시 (2단계 usage 큐 설정 포함)
+    systemd/hubone-updater.service    Updater systemd unit 예시
+    local-agent/environment.example   Local Agent EnvironmentFile 예시 (2~3단계 설정 포함)
+    updater/environment.example       Updater EnvironmentFile 예시
+    updater/hooks/backup.sh.example   DB backup 훅 스크립트 예시 (pg_dump)
 ```
 
 ---
@@ -155,8 +193,12 @@ dotnet ef database update \
 ```
 
 모델과 마지막 migration이 일치하는지는 `dotnet ef migrations has-pending-model-changes`로 확인했다
-(이번 구현 완료 시점 기준 pending 없음). 현재 마이그레이션은 2개다: `InitialCreate`(1단계) →
-`AddUsageMetering`(2단계 — Usage 관련 8개 테이블 + `DeviceHeartbeat`의 usage 큐 요약 컬럼 3개 추가).
+(이번 구현 완료 시점 기준 pending 없음). 현재 마이그레이션은 3개다: `InitialCreate`(1단계) →
+`AddUsageMetering`(2단계 — Usage 관련 8개 테이블 + `DeviceHeartbeat`의 usage 큐 요약 컬럼 3개 추가) →
+`AddSoftwareUpdates`(3단계 — SoftwareRelease/UpdateRing/DeviceUpdatePolicy/Deployment/
+DeviceUpdateAttempt/DeviceUpdateCommand/UpdateAlert 7개 테이블 추가). 세 마이그레이션 모두
+테이블/컬럼 추가만 있고 삭제 연산이 없다는 것을 `MigrationSafetyTests`가 자동으로 검사한다
+(아래 "자동 rollback 가능한 DB 정책" 절 참고).
 
 ---
 
@@ -387,6 +429,205 @@ curl -s -X POST "$BASE/api/devices/usage-authorizations/$AUTH_ID/complete" \
 
 ---
 
+## 3단계: 안전한 원격 서버 업데이트 및 자동 rollback
+
+### 핵심 안전 원칙 요약
+
+1. **hubone.service와 Updater는 완전히 다른 프로세스다.** HUBONE 앱은 자기 파일을 절대 고치지 않는다.
+2. **중앙은 서명된 plan만 준다. 실행은 항상 병원 서버가 한다.** 중앙이 병원 장비에 접속하는 경로는 없다.
+3. **파일을 덮어쓰지 않는다.** immutable release 디렉터리(`/opt/hubone/releases/{version}`)를
+   완전히 준비한 뒤 `current`/`previous` 심볼릭 링크만 원자적으로 바꾼다.
+4. **자동 배포되는 migration은 반드시 backward-compatible해야 한다.** 파괴적 변경은 이 시스템의
+   자동 rollback 대상이 아니다 — 별도 수동 승인 절차(expand/contract, 2회 이상 릴리스에 걸쳐)로 처리한다.
+
+### 디렉터리 구조 (병원 서버)
+
+```text
+/opt/hubone/
+  releases/{version}/           # 완전히 준비된 릴리스. current가 여기를 가리킨다.
+  staging/{version}/            # 다운로드 직후, 검증 전 임시 준비 공간.
+  current -> releases/1.0.1     # 심볼릭 링크. hubone.service가 항상 이 경로로 실행됨.
+  previous -> releases/1.0.0    # 직전 정상 버전 — 자동 rollback 대상.
+  shared/
+    appsettings.production.json
+    secrets/
+    logs/updater/                # Updater 구조화 JSON 로그
+    backups/                     # DB backup/snapshot (보존 개수/기간 설정 가능)
+    update-state.json            # Updater의 crash-safe 상태 (전원장애 복구의 핵심)
+    update-plan.json             # Local Agent → Updater 인계 파일
+    update-progress.json         # Updater → Local Agent 진행 상태 파일
+    hooks/backup.sh              # DB backup 훅 (배포판이 채움, deploy/updater/hooks/backup.sh.example 참고)
+```
+
+`hubone.service`는 항상 `/opt/hubone/current/...`를 실행한다(`deploy/systemd/hubone.service` 참고 —
+이 리포지토리는 HUBONE 앱 자체를 포함하지 않으므로 참고용 unit 계약만 제공한다).
+
+### Release manifest와 서명
+
+Release 서명 키는 **entitlement 서명 키와 완전히 분리**된다 (`ControlPlane:UpdateSigningKeySeedBase64`,
+`.env.example`의 `CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64`/`_PUBLIC_KEY_BASE64` 쌍 참고). 이번
+구현은 **private key를 CLI/CI가 아니라 Control Plane API 안에만 보관**하는 쪽을 택했다 —
+`POST /api/admin/releases`가 업로드된 artifact의 SHA-256/크기를 서버에서 직접 계산하고,
+`POST /api/admin/releases/{id}/publish`가 그 값들로 manifest를 만들어 서명한다. CLI/CI는 서명 키를
+전혀 다루지 않는다(요구사항의 "CI/CD 또는 Control Plane에만 키 보관"을 Control Plane 쪽으로 택한 것).
+
+```json
+{
+  "product": "HuboneServer", "version": "1.2.0", "channel": "Beta",
+  "artifactSha256": "…", "artifactSizeBytes": 123456789,
+  "minimumSupportedVersion": "1.0.0",
+  "minimumDatabaseSchemaVersion": 12, "maximumDatabaseSchemaVersion": 13,
+  "rollbackCompatible": true,
+  "healthCheck": { "timeoutSeconds": 180, "requiredEndpoints": ["/healthz", "/readyz"] }
+}
+```
+
+Updater는 전환 전에 이 manifest에 대해 **서명(Ed25519) → product → 현재 버전이
+minimumSupportedVersion을 만족하는지 → DB schema 호환성 → artifact SHA-256/크기**를 순서대로
+검증한다(`Hubone.Shared.Updates.ManifestValidator`, 순수 함수). 하나라도 실패하면 `PreflightFailed`로
+멈추고 파일을 전혀 건드리지 않는다.
+
+### Release 발행 CLI (`Hubone.ReleaseTool`)
+
+```bash
+cd hubone-control-plane
+dotnet build src/Hubone.ReleaseTool
+
+# 해시만 미리 확인
+dotnet run --project src/Hubone.ReleaseTool -- hash --artifact ./dist/hubone-1.2.0.zip
+
+# Draft만 생성 (검토용)
+dotnet run --project src/Hubone.ReleaseTool -- release \
+  --api-base http://localhost:8080/ --admin-key $ADMIN_API_KEY \
+  --product HuboneServer --version 1.2.0 --channel Beta \
+  --artifact ./dist/hubone-1.2.0.zip \
+  --min-supported-version 1.0.0 --min-db-schema 12 --max-db-schema 13
+
+# Draft 생성 + 즉시 publish(서명)까지
+dotnet run --project src/Hubone.ReleaseTool -- publish \
+  --api-base http://localhost:8080/ --admin-key $ADMIN_API_KEY \
+  --product HuboneServer --version 1.2.0 --channel Beta \
+  --artifact ./dist/hubone-1.2.0.zip \
+  --min-supported-version 1.0.0 --min-db-schema 12 --max-db-schema 13
+```
+
+artifact는 **ZIP 파일**이라고 가정한다(Updater가 `System.IO.Compression.ZipFile`로 압축 해제 —
+README "가정" 절에 기록). 최상위에 HUBONE 앱 실행 파일들이 오면 된다.
+
+### Update Plan API 흐름
+
+```text
+[Local Agent] → GET /api/devices/update-plan  (자기 자신에게 배정된 plan만 조회 가능)
+             → 공유 파일 update-plan.json에 기록
+[Hubone.Updater] → update-plan.json을 폴링(PollIntervalSeconds, 기본 300초)
+                 → 다운로드/검증/사전점검/백업/전환/재시작/health check/(실패 시) rollback
+                 → 매 상태 전이마다 update-state.json 저장 + update-progress.json 기록
+[Local Agent] → update-progress.json 변경 감지
+             → POST /api/devices/update-attempts/{id}/progress 또는 .../complete
+```
+
+Updater는 **device credential을 전혀 갖지 않는다** — 중앙과의 통신은 오직 Local Agent만 담당한다.
+운영자의 `install-now` 명령은 `DeviceUpdateCommand`로 저장되고, Local Agent가 다음 update-plan
+조회 때 가져와 `ExecutionPolicy.AllowInstallNow`를 강제로 켠다(단, 통화 중 여부·사전 점검 등
+나머지 안전장치는 그대로 적용됨 — window 대기만 건너뛴다).
+
+### 정상 업데이트 절차 (수동 검증용)
+
+```bash
+BASE=http://localhost:8080
+ADMIN_KEY=dev-admin-key-change-me
+
+# 1) release 등록 + 발행 (위 CLI 사용, 또는 curl로 직접)
+# 2) UpdateRing 확인 (seed에 Internal/Beta/Stable 기본 생성됨)
+curl -s "$BASE/api/admin/update-rings" -H "X-Hubone-Admin-Api-Key: $ADMIN_KEY"
+
+# 3) 장비에 업데이트 정책 부여 (Internal ring, 수동 승인)
+curl -s -X PUT "$BASE/api/admin/devices/<deviceId>/update-policy" \
+  -H "X-Hubone-Admin-Api-Key: $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"updateRingId":"<internalRingId>","autoUpdateEnabled":false,"requireManualApproval":true,"maintenanceWindowStartLocalTime":"03:00","maintenanceWindowEndLocalTime":"05:00","maxDeferralDays":7}'
+
+# 4) 배포 생성 (Manual 모드 — RequireManualApproval이어도 즉시 진행 가능)
+curl -s -X POST "$BASE/api/admin/deployments" \
+  -H "X-Hubone-Admin-Api-Key: $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"releaseId":"<releaseId>","targetType":"Device","targetId":"<deviceId>","mode":"Manual"}'
+
+# 5) Local Agent + Updater가 각자 systemd로 동작 중이면 자동으로 진행된다.
+#    진행 상황 확인:
+curl -s "$BASE/api/admin/devices/<deviceId>/update-history" -H "X-Hubone-Admin-Api-Key: $ADMIN_KEY"
+```
+
+### 자동 rollback 검증 절차
+
+`Hubone.Updater.Tests`가 실제 파일시스템(symlink 전환)과 fake health checker로 이를 자동 검증한다
+(`HealthCheckFailure_TriggersAutomaticRollback_AndEndsHealthy` 등). 실제 서버에서 수동으로 재현하려면:
+
+1. health check가 반드시 실패하도록 만든 test release를 만든다(`/healthz` 엔드포인트가 없는 빌드 등).
+2. 위 "정상 업데이트 절차"대로 배포한다.
+3. Updater 로그(`/opt/hubone/shared/logs/updater/`)에서 `HealthChecking` → `RollingBack` →
+   `RolledBack` 전이를 확인한다.
+4. `current` 심볼릭 링크가 원래 버전으로 돌아왔는지, `hubone.service`가 정상 기동했는지 확인한다.
+5. `GET /api/admin/devices/{deviceId}/update-history`에서 해당 attempt가 `RolledBack`이고
+   `rollbackReason`이 채워져 있는지 확인한다.
+6. 같은 버전으로 다시 update-plan을 조회해도 재시도되지 않는지 확인한다(운영자가 새 release나
+   명시적 재시도를 하기 전까지).
+
+### 서울프라임치과 Internal ring 적용 절차
+
+```text
+UpdateRing: Internal
+AutoUpdateEnabled: false
+RequireManualApproval: true
+```
+
+1. 기능 변화 없는 test release로 다운로드 + 서명 검증만 확인 (`allowInstallNow: false`인 상태로 두고
+   `WaitingForWindow`까지만 진행되는지 확인).
+2. 아주 작은 변경 release를 `Deployment.Mode = Manual`로 수동 설치 → 정상 업데이트, 버전 보고,
+   heartbeat(`CurrentAppVersion`) 반영 확인.
+3. 의도적으로 health check가 실패하는 test release로 자동 rollback 확인(위 절차).
+4. SaaS 연결을 끊고(Api 프로세스 중지) 기존 hubone.service/PBX가 계속 동작하는지 확인 — Updater는
+   그냥 폴링에 실패할 뿐, 이미 실행 중인 서비스에는 손대지 않는다.
+5. 통화 중(Asterisk `core show channels count` > 0)에 업데이트가 `WaitingForNoActiveCalls`로
+   연기되는지 확인.
+6. disk 부족(`Updater:MinimumFreeDiskBytes`를 일부러 매우 크게 설정), backup 실패
+   (`hooks/backup.sh`를 일부러 실패하게), release withdrawal(발행 후 `POST .../withdraw`)을 각각
+   모의 시험 — 셋 다 파일 전환이 일어나지 않아야 한다.
+7. 최소 2~4회 정상 업데이트 + 1회 rollback을 검증한 뒤에만 Beta ring에 적용한다.
+
+**서울프라임치과에서 검증되기 전에는 Beta/Stable에 자동 배포(`AutoUpdateEnabled: true`)를 켜지 않는다.**
+
+### 실패·중단·전원 장애 복구 절차
+
+- **통화 중 연기**: `WaitingForNoActiveCalls` 상태로 대기하다 통화가 끝나면 이어서 진행한다.
+  `MaxDeferralDays`(기본 7일)를 넘기면 강제 진행하지 않고 관리자 알림(`DeferredTooLong`)만 남긴다
+  (실제 "며칠째 연기중" 판단 스윕은 이번 단계에서 자동화하지 않았다 — "다음 단계" 절 참고).
+- **정상 종료 실패**: `hubone.service`가 timeout(`GracefulStopTimeoutSeconds`, 기본 60초) 안에
+  멈추지 않으면 강제 kill하지 않고, 기존 버전으로 재시작을 시도한 뒤 `Failed`로 종료한다.
+- **health check 실패**: 자동으로 `previous`로 rollback하고, rollback 후 health check까지 성공해야
+  `RolledBack`으로 끝난다. rollback 후에도 실패하면 `Failed` + `ROLLBACK_HEALTHCHECK_FAILED` +
+  Critical 알림(`RollbackFailed`) — 이 경우는 운영자의 수동 개입이 필요하다.
+- **전원 장애(Updater가 Switching/Starting/HealthChecking 도중 죽음)**: 재시작된 Updater가 기동 시
+  `RecoverIfNeededAsync`를 실행해 `update-state.json`의 `LastKnownGoodVersion`으로 `current`를
+  강제 전환하고 `hubone.service`를 시작한 뒤 health check로 최종 상태(`RolledBack`/`Failed`)를
+  판정한다. 심볼릭 링크 전환 자체는 "임시 이름으로 링크 생성 → 같은 파일시스템 내 rename"으로
+  처리되어(POSIX `rename()`의 원자성) 전환 도중 전원이 나가도 중간 상태가 관측되지 않는다.
+- **같은 버전 반복 실패**: 같은 `Deployment` 안에서 특정 target version이 한 번 `Failed`로 끝나면
+  `UpdatePlanService`가 그 조합을 다시 제시하지 않는다. 운영자가 새 `Deployment`를 만들거나(재시도
+  의사 표시) 더 높은 버전을 배포해야 한다.
+
+### 운영 권한(sudoers/polkit) 안내
+
+`hubone-updater.service`는 `hubone` 시스템 계정으로 실행되며 `systemctl stop/start hubone.service`,
+symlink 전환, backup 훅 실행만 할 수 있으면 된다. 일반 사용자는 기본적으로 다른 서비스를 제어할 수
+없으므로, 운영 배포 시 다음 중 하나로 권한을 제한적으로 부여해야 한다.
+
+- systemd의 `/etc/systemd/system/hubone.service.d/override.conf`에 `hubone` 그룹의 제어 권한을
+  polkit 규칙(`/etc/polkit-1/rules.d/`)으로 `org.freedesktop.systemd1.manage-units`에 한해 허용, 또는
+- `/etc/sudoers.d/hubone-updater`에 `hubone ALL=(root) NOPASSWD: /bin/systemctl stop hubone.service, /bin/systemctl start hubone.service`처럼 **정확히 이 두 명령만** 허용 (broad sudo 금지).
+
+이 리포지토리는 어느 쪽도 자동 구성하지 않는다 — 배포 스크립트에서 운영 환경에 맞게 적용해야 한다.
+
+---
+
 ## 운영 배포 시 반드시 변경해야 할 값
 
 `deploy/.env.example`과 `appsettings.Development.json`에 들어있는 값은 **전부 로컬 개발 전용**이다.
@@ -401,6 +642,10 @@ curl -s -X POST "$BASE/api/devices/usage-authorizations/$AUTH_ID/complete" \
 | Local Agent의 `SigningPublicKeyBase64` | 위 개인키에 대응하는 public key를 **API와 별개 경로로(out-of-band)** 배포해야 한다. Device API로 동적 조회하지 않는다 — 같은 채널로 배포하면 키 자체가 위조 공격에 노출되기 때문 |
 | `TenantPortalApiKey` (2단계) | `POST /api/admin/tenants/{tenantId}/portal-api-keys`로 발급되는 원문은 응답에서 한 번만 노출된다. 병원 포털 통합 시 반드시 안전한 채널로 전달하고, 유출 의심 시 `portal-api-keys/revoke-all`로 즉시 폐기 |
 | Local Agent의 `LocalHttpListenAddress` (2단계) | 반드시 `127.0.0.1`(기본값) 유지. `0.0.0.0` 등으로 바꾸면 다른 호스트에서 usage authorization을 호출/조작할 수 있게 된다 |
+| `ControlPlane__UpdateSigningKeySeedBase64` (3단계) | entitlement 키와 **별개의** 새 Ed25519 키 쌍 생성 필요. 유출 시 임의 release가 정상 서명된 것처럼 위조되어 병원 서버에 설치될 수 있음 — 가장 민감한 키 |
+| Updater의 `UpdateSigningPublicKeyBase64` (3단계) | 위 개인키의 public key를 **API와 별개 경로로(out-of-band)** 배포. Device/Update Plan API로 동적 조회하지 않는다 |
+| `Updater:DatabaseBackupScriptPath` (3단계) | 로컬 개발 예시(`deploy/updater/hooks/backup.sh.example`)를 그대로 쓰지 말 것 — 실제 DB 자격증명을 안전하게 다루는 배포판 전용 스크립트로 교체 |
+| `hubone-updater` 서비스 계정의 systemctl 권한 (3단계) | "운영 권한(sudoers/polkit) 안내" 절 참고 — `hubone.service` stop/start 두 명령만 최소 권한으로 허용 |
 
 ---
 
@@ -437,27 +682,62 @@ curl -s -X POST "$BASE/api/devices/usage-authorizations/$AUTH_ID/complete" \
 - **(2단계)** 온라인 usage authorization/집계 갱신은 낙관적으로 트랜잭션만으로 보호했고, 진짜 동시
   요청에 대한 행 잠금(`SELECT ... FOR UPDATE` 등)은 아직 넣지 않았다 — 초기 트래픽 규모에서는 위험이
   낮다고 판단했으나, 실사용량이 커지면 `UsageMonthlySummary` 갱신 경로에 명시적 잠금을 추가해야 한다.
+- **(3단계)** 이 리포지토리는 HUBONE 앱 자체를 포함하지 않으므로, Updater가 HUBONE 서비스에 대해
+  가정하는 계약(SIGTERM으로 정상 종료, `/healthz`·`/readyz` 제공, `/opt/hubone/current`에서 실행)을
+  `deploy/systemd/hubone.service`에 참고용으로만 문서화했다. 실제 HUBONE 배포판이 이 계약을 지키도록
+  자체적으로 맞춰야 한다.
+- **(3단계)** release 서명을 **CLI/CI가 아니라 Control Plane API 안에서** 수행하도록 설계했다(요구사항은
+  "CI/CD 또는 Control Plane 중 하나"를 허용). artifact 업로드 시 SHA-256/크기를 서버가 직접 계산하고
+  publish 시점에 서버가 서명하므로, private key가 CLI 실행 환경(개발자 PC, CI 러너)에 노출될 필요가
+  전혀 없다 — 더 안전한 선택이라 판단했다.
+- **(3단계)** artifact storage는 로컬 파일시스템(`LocalFileArtifactStorage`) + HMAC 서명 presigned
+  URL로 구현했다. `IArtifactStorage` 인터페이스 뒤에 있어 운영 배포 시 S3/Azure Blob 등 실제 object
+  storage로 교체하기 쉽다.
+- **(3단계)** artifact는 **ZIP 파일**이라고 가정한다(`ReleaseFileSystem`이 `ZipFile.ExtractToDirectory`
+  사용). tar.gz 등 다른 포맷이 필요해지면 `IReleaseFileSystem` 구현체만 교체하면 된다.
+- **(3단계)** DB backup은 외부 스크립트 훅(`Updater:DatabaseBackupScriptPath`)으로 위임했다 — 어떤
+  DB 엔진을 쓰든(HUBONE 자체 백업 도구 포함) `IDatabaseBackupService` 인터페이스 뒤에서 교체 가능하다.
+  이 리포지토리는 실제 pg_dump 스크립트의 예시(`deploy/updater/hooks/backup.sh.example`)만 제공한다.
+- **(3단계)** 로컬 HUBONE 앱의 DB schema 버전은 `{SharedDirectory}/db-schema-version` 파일에서 읽는다고
+  가정했다(`ILocalEnvironmentInfo`). 이 파일을 HUBONE 앱이 자신의 migration 적용 시 갱신해야 한다 —
+  이 리포지토리 밖의 구현 사항이며, 파일이 없으면 schema 호환성 검사를 경고만 남기고 통과시킨다
+  (과도한 차단보다 가용성을 우선한 절충).
+- **(3단계)** Local Agent와 Updater는 HTTP/IPC가 아니라 **공유 파일**(`update-plan.json`,
+  `update-progress.json`)로만 연결했다 — Updater가 device credential을 전혀 갖지 않아도 되게 하는
+  것이 목적이다. 두 서비스가 반드시 같은 `/opt/hubone/shared` 경로를 봐야 하므로, 설정에서 이 경로가
+  어긋나지 않도록 배포 스크립트가 보장해야 한다.
+- **(3단계)** `MaxDeferralDays` 초과 시 "강제 실행하지 않고 알림만" 요구사항은 구현했지만(`DeferredTooLong`
+  알림 서비스는 존재), "며칠째 연기 중인지"를 자동으로 스윕해 알림을 발생시키는 스케줄러는 이번 단계에
+  넣지 않았다 — Updater가 매 tick마다 관측한 시점 기준으로만 판단한다. 실사용에서는 별도 배치/타이머로
+  보강이 필요하다.
+- **(3단계)** `UpdatePlanService`의 온라인 판단(어떤 배포가 적용 가능한지)에도 명시적 행 잠금은 넣지
+  않았다 — 2단계와 같은 이유로 초기 규모에서는 허용 가능한 위험으로 판단했다.
+- **(3단계)** `DeviceUpdateAttempt`처럼 2단계의 `UsageAlert`와 같은 이유로 `UpdateAlert`도 별도
+  엔터티로 새로 만들었다 — 향후 범용 `AdminAlert`가 생기면 두 테이블을 함께 통합 검토해야 한다.
 
 ---
 
 ## 다음 단계에서 구현할 범위 (이번 단계 밖)
 
-- **다음 단계(안전한 원격 업데이트 시스템)와의 연결점**: `remote.updates` FeatureCode, `UsageServiceCatalog`의
-  확장 가능한 구조, `RateCard`/`RateCardItem`(업데이트 배포 자체는 과금 대상이 아니지만 버전 관리 패턴은
-  재사용 가능), `AuditLog`의 append-only 감사 패턴, Local Agent의 exponential backoff + 내구성 큐
-  패턴(업데이트 다운로드 상태도 동일하게 큐잉 가능)을 그대로 이어받을 수 있도록 설계했다. 다만 실제
-  다운로드/적용/롤백 실행 로직은 이번 2단계에도 없다.
-- PG 결제 연동, 자동 청구/세금계산서, 실제 결제 처리
+- **Windows 클라이언트 자동 업데이트** — 이번 3단계는 Ubuntu 현장 서버(`hubone.service`)만 다룬다.
+  `SoftwareRelease.Product`를 문자열로 두고 `DeviceType: WindowsClient`를 이미 열어둔 것이 연결점이다.
+- **사용자 승인형 상세 로그 수집** — 지금은 `DeviceUpdateAttempt.ErrorCode`/`ErrorMessageSafe`(안전한
+  요약)만 중앙에 남긴다. 병원 관리자가 명시적으로 승인했을 때만 상세 로그 번들을 업로드하는 기능은
+  `DiagnosticsBundleId` 필드만 미리 준비해뒀고 실제 수집/업로드 로직은 없다. 환자정보·메시지 원문·
+  비밀 설정 파일은 어떤 경우에도 자동 수집·업로드하지 않는다는 원칙을 유지해야 한다.
+- **결제/청구 연동** — PG 결제, 자동 청구, 세금계산서, 실제 결제 처리는 2단계와 마찬가지로 범위 밖이다.
+  `RateCard`(2단계)의 "추정 비용" 표시만 존재하고 실제 청구로 연결되지 않는다.
+- 파괴적 DB migration의 expand/contract 수동 승인 워크플로 (지금은 "자동 migration에 파괴적 연산이
+  없어야 한다"는 규칙만 `MigrationSafetyTests`로 강제 — 실제로 파괴적 변경이 필요할 때의 2단계 배포
+  절차/승인 UI는 없음)
+- `MaxDeferralDays` 초과를 자동으로 스윕해 알림을 내는 스케줄러 (현재는 tick 시점 판단만)
+- OS/커널/드라이버 업데이트, Asterisk 자체의 패키지 업데이트 (범위에서 명시적으로 제외)
 - 클라우드 AI 공급자(Azure Speech, Grok/LLM 등)·SMS/LMS/MMS/알림톡/WhatsApp의 실제 API 호출 구현
-  (이번 단계는 이들이 공통으로 붙을 수 있는 사용량 계량 체계만 준비)
-- 사용량 급증 탐지의 AI/통계 기반 고도화 (이번 단계는 규칙 기반 임계치만; 학습 데이터가 쌓이는
-  최초 2주는 단순 임계치만 쓰라는 요구사항도 코드가 아니라 운영 가이드로 남겨둠)
-- `remote.diagnostics` 등 진단 기능의 실제 원격 조회 (원격 쉘/임의 명령 실행은 어떤 단계에서도 넣지 않을 것)
-- Windows 클라이언트(HuBone 앱) 자체의 Control Plane 연동 및 자동 업데이트
+- 사용량 급증 탐지의 AI/통계 기반 고도화 (2단계와 동일 — 규칙 기반 임계치만)
 - 운영자 대시보드 UI, 병원 포털 인증 UI (현재는 Swagger + API만 제공)
 - mTLS/디바이스 인증서 기반 강화된 device 인증으로 전환
-- Object Storage 연동 (릴리스 아티팩트, 로그 번들)
-- `UsageMonthlySummary`/`UsageAuthorization` 갱신 경로의 명시적 행 잠금 (현재는 트랜잭션만)
+- 실제 object storage(S3/Azure Blob) 연동 — 현재는 `IArtifactStorage`의 로컬 파일시스템 구현체만 존재
+- `UsageMonthlySummary`/`UsageAuthorization`/`UpdatePlanService`의 온라인 판단 경로에 대한 명시적 행 잠금
 
 ---
 
@@ -466,7 +746,7 @@ curl -s -X POST "$BASE/api/devices/usage-authorizations/$AUTH_ID/complete" \
 ```bash
 cd hubone-control-plane
 dotnet build                      # 전체 솔루션 빌드 — 0 Warning / 0 Error 확인됨
-dotnet test                       # Hubone.ControlPlane.Tests(44) + Hubone.LocalAgent.Tests(17) = 61 통과 확인됨
+dotnet test                       # ControlPlane.Tests(60) + LocalAgent.Tests(17) + Updater.Tests(11) = 88 통과 확인됨
 ```
 
 ### 완료 기준 테스트 매핑 — 1단계
@@ -511,17 +791,45 @@ dotnet test                       # Hubone.ControlPlane.Tests(44) + Hubone.Local
 `Report_EnqueuesUsageEventLocally_ForLaterSync`, `UsageQueueStoreTests.MaxPendingItems_Exceeded_RefusesNewEnqueue_WithoutThrowing`
 등이 "중앙 대납 기능의 오프라인 차단"과 "로컬 큐 idempotency/디스크 보호" 요구사항을 보강한다.
 
+### 완료 기준 테스트 매핑 — 3단계
+
+| # | 요구사항 | 테스트 |
+|---|---|---|
+| 1 | 유효하지 않은 manifest signature는 업데이트되지 않는다 | `UpdateOrchestratorTests.InvalidManifestSignature_DoesNotSwitchCurrent` |
+| 2 | SHA-256이 맞지 않는 artifact는 설치되지 않는다 | `UpdateOrchestratorTests.ArtifactShaMismatch_DoesNotInstall` |
+| 3 | 실행 중인 current release 파일을 직접 덮어쓰지 않는다 | `UpdateOrchestratorTests.SuccessfulUpdate_NeverModifiesThePreviousReleaseFilesInPlace` |
+| 4 | backup 실패 시 버전 전환이 일어나지 않는다 | `UpdateOrchestratorTests.BackupFailure_PreventsVersionSwitch` |
+| 5 | 통화 중이면 설치가 연기된다 | `UpdateOrchestratorTests.ActiveCalls_DefersInstallation` |
+| 6 | maintenance window 밖에서는 설치되지 않는다 | `UpdateOrchestratorTests.OutsideMaintenanceWindow_PreparesButDoesNotInstall` + `MaintenanceWindowEvaluatorTests`(순수 함수, 4건) |
+| 7 | 정상 종료 실패 시 기존 버전 재시작 + update 중단 | `UpdateOrchestratorTests.GracefulStopTimeout_RestartsOldVersionAndAbortsUpdate` |
+| 8 | health check 실패 시 자동 rollback | `UpdateOrchestratorTests.HealthCheckFailure_TriggersAutomaticRollback_AndEndsHealthy` |
+| 9 | rollback 후 health check 성공해야 `RolledBack`으로 종료 | 위 테스트(성공 케이스) + `RollbackHealthCheckAlsoFails_EndsAsFailedWithCriticalErrorCode`(실패 케이스) |
+| 10 | 같은 실패 버전은 자동 재시도되지 않음 | `UpdatePlanApiTests.SameFailedTargetVersion_IsNotOfferedAgainWithoutOperatorAction` |
+| 11 | 전원 장애 모의 후 재부팅 시 마지막 정상 버전으로 복구 | `UpdateOrchestratorTests.RecoverAfterSimulatedPowerLoss_RestoresLastKnownGoodVersion` |
+| 12 | 중앙 SaaS/API 중단되어도 현재 서비스 정상 동작 | `UpdateOrchestratorTests.NoPlan_DoesNothing`(Updater는 plan이 없으면 아무 것도 건드리지 않음) — 1단계 `ControlPlaneApiClientResilienceTests`와 같은 원칙 |
+| 13 | Device는 자신에게 배정된 plan만 조회 가능 | `UpdatePlanApiTests.Device_OnlySeesItsOwnAssignedPlan` |
+| 14 | Withdrawn release는 미설치 장비에서 설치되지 않음 | `UpdatePlanApiTests.WithdrawnRelease_IsNotServedToDeviceThatHasNotStartedInstalling` |
+| 15 | update status/rollback 결과가 heartbeat/운영자 API에 반영 | `UpdatePlanApiTests.CompletionIsReflectedInDeviceVersionAndAdminHistory` |
+| 16 | 자동 migration이 backward-compatible 규칙을 위반하지 않음 | `MigrationSafetyTests.GeneratedMigrations_ContainNoDestructiveOperations` |
+| 17 | updater 로그/중앙 전송 데이터에 PII·secret 없음 | `UpdateEventShapeTests` (3건) |
+
 ### Docker Compose 기동 검증
 
 이 환경에는 Docker가 설치되어 있지 않아 실제 `docker compose up`은 실행하지 못했다.
 대신 다음을 확인했다.
 
-- `deploy/docker-compose.yml`을 PyYAML로 파싱해 문법 오류 없음을 확인
+- `deploy/docker-compose.yml`을 PyYAML로 파싱해 문법 오류 없음을 확인 (3단계 artifact storage 볼륨 추가 후에도 유효)
 - Dockerfile이 참조하는 프로젝트/csproj 경로가 실제 솔루션 구조와 일치하는지 확인
 - API가 `Testing` 환경이 아닐 때 `Database.Migrate()` + seed를 실행하도록 되어 있어,
   compose로 최초 기동 시 별도 조작 없이 스키마/샘플 데이터가 준비됨
 
-Docker가 있는 환경에서는 다음으로 최종 검증할 것을 권장한다.
+**`Hubone.Updater`와 `Hubone.LocalAgent`는 docker-compose에 포함하지 않았다** — 둘 다 실제
+systemd(`systemctl`)와 로컬 파일시스템(`/opt/hubone/...`)에 의존하는 병원 현장 서버 전용 프로세스라
+컨테이너 안에서 의미 있게 재현하기 어렵고, 이 3단계의 검증 대상은 Control Plane API 쪽이기 때문이다.
+Local Agent/Updater의 동작은 `Hubone.LocalAgent.Tests`/`Hubone.Updater.Tests`(진짜 파일시스템 사용)로
+검증했고, 실제 배포 검증은 위 "서울프라임치과 Internal ring 적용 절차"를 따른다.
+
+Docker가 있는 환경에서는 다음으로 API 쪽을 최종 검증할 것을 권장한다.
 
 ```bash
 cd hubone-control-plane

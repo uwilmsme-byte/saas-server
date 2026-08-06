@@ -17,10 +17,12 @@ namespace Hubone.ControlPlane.Tests;
 public sealed class ControlPlaneWebApplicationFactory : WebApplicationFactory<Program>
 {
     private SqliteConnection? _connection;
+    private readonly string _artifactStorageRoot = Path.Combine(Path.GetTempPath(), $"hubone-artifacts-test-{Guid.NewGuid():N}");
 
     public string AdminApiKey { get; } = "test-admin-api-key";
     public int GracePeriodDays { get; } = 30;
     public string PublicKeyBase64 { get; private set; } = string.Empty;
+    public string UpdateSigningPublicKeyBase64 { get; private set; } = string.Empty;
 
     public HttpClient CreateAdminClient()
     {
@@ -36,6 +38,9 @@ public sealed class ControlPlaneWebApplicationFactory : WebApplicationFactory<Pr
         var (_, seedBase64, publicKeyBase64) = Ed25519Signer.GenerateNew();
         PublicKeyBase64 = publicKeyBase64;
 
+        var (_, updateSeedBase64, updatePublicKeyBase64) = Ed25519Signer.GenerateNew();
+        UpdateSigningPublicKeyBase64 = updatePublicKeyBase64;
+
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -47,6 +52,8 @@ public sealed class ControlPlaneWebApplicationFactory : WebApplicationFactory<Pr
                 ["ControlPlane:DefaultEntitlementTtlDays"] = "35",
                 ["ControlPlane:HeartbeatIntervalSeconds"] = "300",
                 ["ControlPlane:EntitlementRefreshIntervalSeconds"] = "86400",
+                ["ControlPlane:UpdateSigningKeySeedBase64"] = updateSeedBase64,
+                ["ControlPlane:ArtifactStorageRootPath"] = _artifactStorageRoot,
             });
         });
 
@@ -70,6 +77,17 @@ public sealed class ControlPlaneWebApplicationFactory : WebApplicationFactory<Pr
         if (disposing)
         {
             _connection?.Dispose();
+            try
+            {
+                if (Directory.Exists(_artifactStorageRoot))
+                {
+                    Directory.Delete(_artifactStorageRoot, recursive: true);
+                }
+            }
+            catch
+            {
+                // best effort cleanup
+            }
         }
     }
 }

@@ -3,11 +3,13 @@ using Hubone.ControlPlane.Infrastructure.Options;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.ControlPlane.Infrastructure.Seed;
 using Hubone.ControlPlane.Infrastructure.Services;
+using Hubone.ControlPlane.Infrastructure.Services.Updates;
 using Hubone.ControlPlane.Infrastructure.Services.Usage;
 using Hubone.Shared.Crypto;
 using Hubone.Shared.Dto;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -42,6 +44,17 @@ builder.Services.AddScoped<IUsageEventIngestionService, UsageEventIngestionServi
 builder.Services.AddScoped<IUsageAuthorizationService, UsageAuthorizationService>();
 builder.Services.AddScoped<UsageEntitlementGate>();
 
+// --- 3단계: 안전한 원격 업데이트 ---
+builder.Services.AddScoped<IReleaseService, ReleaseService>();
+builder.Services.AddScoped<IUpdatePlanService, UpdatePlanService>();
+builder.Services.AddScoped<IUpdateAlertService, UpdateAlertService>();
+builder.Services.AddSingleton<IArtifactStorage>(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<ControlPlaneOptions>>();
+    var rootPath = options.Value.ArtifactStorageRootPath;
+    return new LocalFileArtifactStorage(options, rootPath);
+});
+
 // Ed25519 signer는 프로세스 전체에서 하나만 필요하다 (private key는 여기, Control Plane에만 존재).
 builder.Services.AddSingleton(_ =>
 {
@@ -59,6 +72,25 @@ builder.Services.AddSingleton(_ =>
     }
 
     return Ed25519Signer.FromSeedBase64(options.SigningKeySeedBase64);
+});
+
+// entitlement 서명 키와 완전히 분리된 두 번째 Ed25519 키 — update manifest 전용.
+builder.Services.AddSingleton(_ =>
+{
+    var options = builder.Configuration.GetSection(ControlPlaneOptions.SectionName).Get<ControlPlaneOptions>()
+        ?? new ControlPlaneOptions();
+
+    if (string.IsNullOrWhiteSpace(options.UpdateSigningKeySeedBase64))
+    {
+        var (signer, seedBase64, publicKeyBase64) = Ed25519Signer.GenerateNew();
+        Console.Error.WriteLine(
+            "[WARN] ControlPlane:UpdateSigningKeySeedBase64 is not configured — generated an EPHEMERAL development " +
+            "update-signing key (separate from the entitlement key). It changes every restart. " +
+            $"Set this in production. SeedBase64={seedBase64} PublicKeyBase64={publicKeyBase64}");
+        return new UpdateManifestSigner(signer);
+    }
+
+    return new UpdateManifestSigner(Ed25519Signer.FromSeedBase64(options.UpdateSigningKeySeedBase64));
 });
 
 builder.Services

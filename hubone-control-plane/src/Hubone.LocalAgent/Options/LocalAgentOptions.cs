@@ -82,4 +82,15 @@ public sealed class LocalAgentOptions
 
     /// <summary>디스크 여유공간을 측정할 경로.</summary>
     public string DiskPathToMonitor { get; set; } = "/";
+
+    // --- 3단계: 안전한 원격 업데이트 (Local Agent ↔ Updater 인계) ---
+
+    /// <summary>update-plan 조회 주기(초). Updater가 timely하게 반응할 수 있도록 heartbeat보다 짧게 잡는다.</summary>
+    public int UpdatePlanPollIntervalSeconds { get; set; } = 900;
+
+    /// <summary>Local Agent가 최신 update plan을 기록하는 공유 파일 — hubone-updater.service가 이 파일을 읽는다.</summary>
+    public string UpdatePlanHandoffFilePath { get; set; } = "/opt/hubone/shared/update-plan.json";
+
+    /// <summary>Updater가 진행 상태를 기록하는 공유 파일 — Local Agent가 관찰해 중앙에 전달한다.</summary>
+    public string UpdateProgressHandoffFilePath { get; set; } = "/opt/hubone/shared/update-progress.json";
 }

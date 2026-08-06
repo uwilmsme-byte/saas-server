@@ -1,0 +1,30 @@
+# HUBONE 서버 앱 본체 — 예시/참고용 unit.
+#
+# 이 리포지토리(hubone-control-plane)는 HUBONE 앱 자체를 포함하지 않는다(별도 저장소).
+# 아래는 Updater(deploy/systemd/hubone-updater.service)가 3단계 안전 원격 업데이트 흐름에서
+# 가정하는 "HUBONE 서비스 계약"을 문서화하기 위한 예시다 — 실제 HUBONE 배포판이 이 계약을
+# 만족하도록 자신의 unit 파일/앱을 준비해야 한다.
+#
+# Updater가 이 서비스에 대해 가정하는 것:
+#   - 항상 /opt/hubone/current/... 아래의 실행 파일을 실행한다 (releases/{version}을 직접 가리키지 않음).
+#   - SIGTERM으로 정상 종료할 수 있다 (Updater는 `systemctl stop`만 쓰고 강제 kill하지 않는다).
+#   - 기동 후 HealthCheckBaseUrl(기본 http://127.0.0.1:5000)에서 /healthz, /readyz를 제공한다.
+#   - PostgreSQL/Asterisk 등 의존 서비스가 준비되지 않았으면 재시도하며 대기한다(Updater가 그 순서를 강제하지 않음).
+
+[Unit]
+Description=HUBONE Server (dental clinic application)
+After=network-online.target postgresql.service asterisk.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hubone
+Group=hubone
+WorkingDirectory=/opt/hubone/current
+ExecStart=/usr/bin/dotnet /opt/hubone/current/Hubone.Server.dll
+Restart=always
+RestartSec=5
+EnvironmentFile=/opt/hubone/shared/appsettings.production.json.env
+
+[Install]
+WantedBy=multi-user.target

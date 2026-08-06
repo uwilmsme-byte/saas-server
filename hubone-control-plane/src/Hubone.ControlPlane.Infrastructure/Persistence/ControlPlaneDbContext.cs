@@ -1,4 +1,5 @@
 using Hubone.ControlPlane.Domain;
+using Hubone.ControlPlane.Domain.Updates;
 using Hubone.ControlPlane.Domain.Usage;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,6 +30,14 @@ public class ControlPlaneDbContext : DbContext
     public DbSet<RateCard> RateCards => Set<RateCard>();
     public DbSet<RateCardItem> RateCardItems => Set<RateCardItem>();
     public DbSet<TenantPortalApiKey> TenantPortalApiKeys => Set<TenantPortalApiKey>();
+
+    public DbSet<SoftwareRelease> SoftwareReleases => Set<SoftwareRelease>();
+    public DbSet<UpdateRing> UpdateRings => Set<UpdateRing>();
+    public DbSet<DeviceUpdatePolicy> DeviceUpdatePolicies => Set<DeviceUpdatePolicy>();
+    public DbSet<Deployment> Deployments => Set<Deployment>();
+    public DbSet<DeviceUpdateAttempt> DeviceUpdateAttempts => Set<DeviceUpdateAttempt>();
+    public DbSet<DeviceUpdateCommand> DeviceUpdateCommands => Set<DeviceUpdateCommand>();
+    public DbSet<UpdateAlert> UpdateAlerts => Set<UpdateAlert>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -174,6 +183,61 @@ public class ControlPlaneDbContext : DbContext
         {
             e.HasIndex(x => x.KeyHash).IsUnique();
             e.HasIndex(x => x.TenantId);
+        });
+
+        modelBuilder.Entity<SoftwareRelease>(e =>
+        {
+            e.Property(x => x.Channel).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.Product, x.Version }).IsUnique(); // 버전 중복 금지
+            e.HasIndex(x => new { x.Product, x.Channel, x.Status });
+        });
+
+        modelBuilder.Entity<UpdateRing>(e =>
+        {
+            e.HasIndex(x => x.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<DeviceUpdatePolicy>(e =>
+        {
+            e.HasIndex(x => x.DeviceId).IsUnique(); // 장비당 정책 1개
+            e.HasOne(x => x.UpdateRing).WithMany()
+                .HasForeignKey(x => x.UpdateRingId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Deployment>(e =>
+        {
+            e.Property(x => x.TargetType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Mode).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TargetType, x.TargetId, x.Status });
+            e.HasOne(x => x.Release).WithMany()
+                .HasForeignKey(x => x.ReleaseId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<DeviceUpdateAttempt>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.DeviceId, x.Status });
+            e.HasIndex(x => new { x.DeploymentId, x.DeviceId });
+            // Pending/active 상태 attempt는 (Device, TargetVersion) 조합으로 유일해야
+            // "같은 버전 중복 attempt 금지" 요구사항을 DB 레벨에서도 보증할 수 있다.
+            // (부분 유니크 인덱스는 공급자별로 달라 여기서는 애플리케이션 계층에서 강제하고,
+            //  조회 성능을 위한 일반 인덱스만 둔다.)
+        });
+
+        modelBuilder.Entity<DeviceUpdateCommand>(e =>
+        {
+            e.Property(x => x.CommandType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.DeviceId, x.Status });
+        });
+
+        modelBuilder.Entity<UpdateAlert>(e =>
+        {
+            e.Property(x => x.AlertType).HasConversion<string>().HasMaxLength(64);
+            e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TenantId, x.DeviceId, x.AlertType, x.DedupeKey });
         });
     }
 }

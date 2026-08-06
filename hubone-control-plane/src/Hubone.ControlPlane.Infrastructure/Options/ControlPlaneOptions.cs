@@ -41,4 +41,22 @@ public sealed class ControlPlaneOptions
 
     /// <summary>이 시간(시) 동안 Local Agent의 usage 큐 동기화 성공이 없으면 QueueSyncStale 알림을 낸다.</summary>
     public int UsageQueueSyncStaleHours { get; set; } = 24;
+
+    // --- 3단계: 안전한 원격 업데이트 ---
+
+    /// <summary>
+    /// release manifest 서명용 Ed25519 개인키 seed(32바이트, base64). entitlement 서명 키와
+    /// **반드시 분리**한다 — 두 키 중 하나가 유출돼도 다른 하나(임의 파일 배포 vs 임의 entitlement 위조)로
+    /// 피해가 번지지 않게 하기 위함이다.
+    /// </summary>
+    public string UpdateSigningKeySeedBase64 { get; set; } = string.Empty;
+
+    /// <summary>artifact presigned URL의 유효기간(분). 기본 15분 — 다운로드 실패 시 재조회하면 새 URL을 받는다.</summary>
+    public int UpdateArtifactUrlTtlMinutes { get; set; } = 15;
+
+    /// <summary>
+    /// 로컬 파일시스템 기반 artifact storage 루트 디렉터리. 운영에서는 실제 object storage(S3/Blob)로
+    /// 교체할 수 있도록 IArtifactStorage 인터페이스 뒤에 숨겨져 있다.
+    /// </summary>
+    public string ArtifactStorageRootPath { get; set; } = "/var/lib/hubone-control-plane/artifacts";
 }

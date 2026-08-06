@@ -1,0 +1,29 @@
+# /etc/hubone-updater/environment 예시.
+# 실제 값으로 채운 뒤 배포하고, 이 파일 자체는 git에 커밋하지 않는다 (chmod 600 권장).
+
+DOTNET_ENVIRONMENT=Production
+
+Updater__Product=HuboneServer
+Updater__ControlPlaneBaseUrl=https://control-plane.example.com/
+
+# release manifest 서명 검증용 public key. entitlement/usage 서명 키와는 완전히 다른 키 쌍이다 —
+# Control Plane 운영자에게 별도로 전달받는다 (POST /api/admin/releases 응답이 아니라
+# out-of-band로, 예: 배포 시 설치 스크립트에 하드코딩하거나 보안 채널로 전달).
+# 아래 값은 deploy/.env.example의 CONTROLPLANE_UPDATE_SIGNING_PUBLIC_KEY_BASE64와 짝을 이루는
+# "로컬 개발 전용" 예시 키다 — 운영에는 절대 재사용하지 말 것.
+Updater__UpdateSigningPublicKeyBase64=oKUpje6F6JvKNznmekc5OfL7jo/d1VCfDz7TrsAKFqQ=
+
+Updater__OptRoot=/opt/hubone
+Updater__HuboneServiceUnitName=hubone.service
+Updater__GracefulStopTimeoutSeconds=60
+
+Updater__HealthCheckBaseUrl=http://127.0.0.1:5000
+Updater__DefaultHealthCheckTimeoutSeconds=180
+Updater__StabilityObservationMinutes=5
+
+Updater__MinimumFreeDiskBytes=2147483648
+Updater__DatabaseBackupScriptPath=/opt/hubone/shared/hooks/backup.sh
+Updater__BackupRetentionCount=10
+Updater__BackupRetentionDays=30
+
+Updater__PollIntervalSeconds=300

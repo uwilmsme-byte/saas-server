@@ -10,6 +10,7 @@ using Hubone.LocalAgent.Options;
 using Hubone.LocalAgent.Security;
 using Hubone.LocalAgent.Services;
 using Hubone.LocalAgent.Usage;
+using Hubone.LocalAgent.Updates;
 using Hubone.Shared.Crypto;
 using Microsoft.Extensions.Options;
 
@@ -92,6 +93,9 @@ builder.Services.AddSingleton<UsageQueueSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UsageQueueSyncWorker>());
 
 builder.Services.AddHostedService<AgentWorker>();
+
+// --- 3단계: 안전한 원격 업데이트 (update plan 조회 + Updater와의 파일 인계) ---
+builder.Services.AddHostedService<UpdatePlanPollingWorker>();
 
 var app = builder.Build();
 

@@ -56,6 +56,7 @@ public static class SeedData
         db.FeatureEntitlements.AddRange(entitlements);
 
         SeedUsageCatalogAndPlan(db);
+        SeedUpdateRings(db);
 
         await db.SaveChangesAsync(ct);
 
@@ -116,5 +117,14 @@ public static class SeedData
         };
         db.RateCards.Add(rateCard);
         db.RateCardItems.AddRange(rateCardItems);
+    }
+
+    /// <summary>3단계: 점진 배포 ring. Internal(서울프라임치과 검증용) → Beta → Stable 순서.</summary>
+    private static void SeedUpdateRings(ControlPlaneDbContext db)
+    {
+        db.UpdateRings.AddRange(
+            new Hubone.ControlPlane.Domain.Updates.UpdateRing { Name = "Internal", Description = "서울프라임치과 검증용", SortOrder = 0 },
+            new Hubone.ControlPlane.Domain.Updates.UpdateRing { Name = "Beta", Description = "초기 베타 병원", SortOrder = 1 },
+            new Hubone.ControlPlane.Domain.Updates.UpdateRing { Name = "Stable", Description = "일반 설치 병원", SortOrder = 2 });
     }
 }

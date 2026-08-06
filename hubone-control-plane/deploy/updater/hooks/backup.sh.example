@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# 예시 DB backup 훅. 실제 배포 시 /opt/hubone/shared/hooks/backup.sh 로 설치하고 실행 권한을 준다
+# (chmod +x). Updater는 이 스크립트를 그대로 실행하고 종료 코드만 본다 — stdout/stderr는
+# 비밀값이 섞일 수 있어 중앙에 전송하거나 평문으로 로그에 남기지 않는다.
+#
+# 계약:
+#   - 인자 1개: 백업을 저장할 경로 접두어 (예: /opt/hubone/shared/backups/1.2.0-20260810120000)
+#   - 성공 시 종료 코드 0, 실패 시 0이 아닌 값
+#   - 이 스크립트 자체가 DB 자격증명 등 비밀값을 안전하게 다뤄야 한다(예: 별도 .pgpass 파일 사용)
+#
+# 실제 PostgreSQL 예시 (자격증명은 .pgpass 또는 환경변수로 별도 관리):
+set -euo pipefail
+
+BACKUP_PATH_PREFIX="$1"
+mkdir -p "$(dirname "$BACKUP_PATH_PREFIX")"
+
+pg_dump \
+  --host=127.0.0.1 \
+  --username=hubone \
+  --dbname=hubone \
+  --format=custom \
+  --file="${BACKUP_PATH_PREFIX}.dump"
+
+# 파괴적 migration이 자동 배포에는 없어야 하므로, 이 backup은 "최소한의 안전망"이다.
+# 필요하면 여기에 schema-only snapshot이나 애플리케이션 자체 백업 로직을 추가한다.
