@@ -1,0 +1,24 @@
+# .NET build artifacts
+bin/
+obj/
+out/
+publish/
+
+# User-specific
+*.user
+*.suo
+
+# Secrets / local overrides — never commit real values
+deploy/.env
+appsettings.*.local.json
+**/device-credential.json
+**/entitlement-cache.json
+**/enrollment-token.txt
+/etc-hubone-agent-sample/environment
+
+# IDE
+.vs/
+.idea/
+
+# Test results
+TestResults/

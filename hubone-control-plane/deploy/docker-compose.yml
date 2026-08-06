@@ -1,0 +1,49 @@
+# 로컬 개발환경: PostgreSQL + Control Plane API.
+# 사용법: deploy/.env.example을 deploy/.env로 복사해 값을 채운 뒤
+#   docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build
+#
+# 주의: 이 compose 파일은 로컬 개발 편의를 위해 API를 평문 HTTP(8080)로 노출한다.
+# 실제 운영 배포에서는 반드시 앞단에 TLS 종료 리버스 프록시(nginx/Caddy/로드밸런서 등)를 두어
+# "모든 API는 HTTPS를 전제로 한다"는 요구사항을 충족해야 한다.
+
+name: hubone-control-plane
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hubone}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hubone_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-hubone_control_plane}
+    volumes:
+      - hubone_control_plane_pgdata:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hubone}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: src/Hubone.ControlPlane.Api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ConnectionStrings__ControlPlaneDb: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-hubone_control_plane};Username=${POSTGRES_USER:-hubone};Password=${POSTGRES_PASSWORD:-hubone_dev_password}"
+      ControlPlane__HeartbeatIntervalSeconds: ${CONTROLPLANE_HEARTBEAT_INTERVAL_SECONDS:-300}
+      ControlPlane__EntitlementRefreshIntervalSeconds: ${CONTROLPLANE_ENTITLEMENT_REFRESH_INTERVAL_SECONDS:-86400}
+      ControlPlane__GracePeriodDays: ${CONTROLPLANE_GRACE_PERIOD_DAYS:-30}
+      ControlPlane__EnrollmentTokenTtlMinutes: ${CONTROLPLANE_ENROLLMENT_TOKEN_TTL_MINUTES:-60}
+      ControlPlane__DefaultEntitlementTtlDays: ${CONTROLPLANE_DEFAULT_ENTITLEMENT_TTL_DAYS:-35}
+      ControlPlane__SigningKeySeedBase64: ${CONTROLPLANE_SIGNING_KEY_SEED_BASE64:?Set CONTROLPLANE_SIGNING_KEY_SEED_BASE64 in deploy/.env}
+      ControlPlane__AdminApiKey: ${CONTROLPLANE_ADMIN_API_KEY:?Set CONTROLPLANE_ADMIN_API_KEY in deploy/.env}
+    ports:
+      - "${API_PORT:-8080}:8080"
+
+volumes:
+  hubone_control_plane_pgdata:

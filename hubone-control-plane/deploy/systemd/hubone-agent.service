@@ -1,0 +1,42 @@
+# HUBONE Local Control Plane Agent — systemd unit 예시.
+#
+# 설치 경로 가정 (README.md의 "Local Agent 설치" 절 참고):
+#   - 실행 파일:      /opt/hubone-agent/Hubone.LocalAgent.dll  (dotnet publish 결과물)
+#   - 실행 사용자:    hubone  (전용 서비스 계정, 로그인 셸 불필요)
+#   - 환경변수 파일:  /etc/hubone-agent/environment
+#   - credential/캐시: /etc/hubone-agent/, /var/lib/hubone-agent/ (hubone 사용자만 접근 가능해야 함)
+#
+# 설치 예:
+#   sudo useradd --system --no-create-home --shell /usr/sbin/nologin hubone
+#   sudo mkdir -p /opt/hubone-agent /etc/hubone-agent /var/lib/hubone-agent
+#   sudo chown -R hubone:hubone /opt/hubone-agent /etc/hubone-agent /var/lib/hubone-agent
+#   sudo chmod 700 /etc/hubone-agent /var/lib/hubone-agent
+#   sudo cp deploy/systemd/hubone-agent.service /etc/systemd/system/
+#   sudo cp deploy/local-agent/environment.example /etc/hubone-agent/environment
+#   # /etc/hubone-agent/environment 값을 실제 배포용으로 수정
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now hubone-agent.service
+
+[Unit]
+Description=HUBONE Local Control Plane Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=hubone
+Group=hubone
+WorkingDirectory=/opt/hubone-agent
+ExecStart=/usr/bin/dotnet /opt/hubone-agent/Hubone.LocalAgent.dll
+Restart=always
+RestartSec=15
+EnvironmentFile=/etc/hubone-agent/environment
+
+# 최소 권한 원칙: 이 서비스는 원격 쉘도, 임의 명령 실행 기능도 갖지 않는다.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/etc/hubone-agent /var/lib/hubone-agent
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

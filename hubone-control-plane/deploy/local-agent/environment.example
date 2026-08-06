@@ -1,0 +1,20 @@
+# /etc/hubone-agent/environment 예시.
+# ASP.NET Core 설정 바인딩 규칙에 따라 "__"(더블 언더스코어)가 appsettings.json의 계층 구분자를 대체한다.
+# 실제 값으로 채운 뒤 배포하고, 이 파일 자체는 git에 커밋하지 않는다 (chmod 600 권장).
+
+DOTNET_ENVIRONMENT=Production
+
+LocalAgent__ControlPlaneBaseUrl=https://control-plane.example.com/
+# 배포 시 Control Plane 운영자가 out-of-band로 제공하는 Ed25519 public key (API가 아니라 운영자에게 직접 전달받아야 함)
+LocalAgent__SigningPublicKeyBase64=REPLACE_WITH_PUBLIC_KEY_BASE64
+
+LocalAgent__EnrollmentTokenFilePath=/etc/hubone-agent/enrollment-token.txt
+LocalAgent__CredentialFilePath=/etc/hubone-agent/device-credential.json
+LocalAgent__EntitlementCacheFilePath=/var/lib/hubone-agent/entitlement-cache.json
+LocalAgent__StatusFilePath=/var/lib/hubone-agent/status.json
+
+LocalAgent__HeartbeatIntervalSeconds=300
+LocalAgent__EntitlementRefreshIntervalSeconds=86400
+LocalAgent__GracePeriodDays=30
+
+LocalAgent__AgentVersion=0.1.0
