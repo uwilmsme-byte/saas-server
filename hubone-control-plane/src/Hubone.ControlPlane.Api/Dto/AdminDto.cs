@@ -85,6 +85,9 @@ public sealed class DeviceHeartbeatResponse
     public string? AppVersion { get; set; }
     public required string HealthStatus { get; set; }
     public List<string>? ErrorCodes { get; set; }
+    public int? UsageQueueLength { get; set; }
+    public DateTime? UsageQueueOldestPendingAtUtc { get; set; }
+    public DateTime? UsageLastSyncSuccessAtUtc { get; set; }
 }
 
 public sealed class FeatureEntitlementResponse

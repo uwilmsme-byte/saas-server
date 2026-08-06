@@ -22,13 +22,43 @@ public sealed class LocalAgentOptions
     /// <summary>다른 프로세스가 읽을 수 있는 로컬 상태 스냅샷 파일 (health 용도).</summary>
     public string StatusFilePath { get; set; } = "/var/lib/hubone-agent/status.json";
 
-    public int HeartbeatIntervalSeconds { get; set; } = 300;
+    /// <summary>기본 20분(2단계 기준값). 1단계 문서의 5분 예시보다 완화됨 — appsettings로 조정 가능.</summary>
+    public int HeartbeatIntervalSeconds { get; set; } = 1200;
     public int EntitlementRefreshIntervalSeconds { get; set; } = 86400;
     public int GracePeriodDays { get; set; } = 30;
 
     /// <summary>중앙 API 접속 실패 시 backoff 기준값(초). 실제 대기시간은 지수적으로 증가한다.</summary>
     public int BackoffBaseSeconds { get; set; } = 10;
     public int BackoffMaxSeconds { get; set; } = 900;
+
+    // --- 2단계: 사용량 계량 ---
+
+    /// <summary>내구성 있는 로컬 usage 큐(SQLite) 파일 경로.</summary>
+    public string UsageQueueDbPath { get; set; } = "/var/lib/hubone-agent/usage-queue.db";
+
+    /// <summary>마지막으로 받은 usage policy(포함량/한도) 캐시 파일. entitlement 캐시와 달리 서명하지 않는다 —
+    /// 위변조되어도 피해 범위가 작은 offline emergency allowance 판단에만 쓰이고, 온라인 시 항상 중앙이 재검증한다.</summary>
+    public string UsagePolicyCacheFilePath { get; set; } = "/var/lib/hubone-agent/usage-policy-cache.json";
+
+    /// <summary>큐 동기화 시도 주기(초). heartbeat보다 짧게 잡아 큐가 오래 쌓이지 않게 한다.</summary>
+    public int UsageQueueSyncIntervalSeconds { get; set; } = 60;
+
+    /// <summary>한 번 동기화 시도에서 전송할 최대 이벤트 수.</summary>
+    public int UsageQueueBatchSize { get; set; } = 50;
+
+    /// <summary>Acknowledged/PermanentlyRejected/Cancelled 상태로 이 일수보다 오래된 행은 정리한다.</summary>
+    public int UsageQueueRetentionDays { get; set; } = 14;
+
+    /// <summary>미전송(Queued/RetryScheduled) 행이 이 개수를 넘으면 경고 로그를 남기고 신규 사용량 기록을 거부한다
+    /// (core.local_operations 등 로컬 핵심 기능에는 영향 없음 — 사용량 기록만 보수적으로 멈춘다).</summary>
+    public int UsageQueueMaxPendingItems { get; set; } = 20_000;
+
+    /// <summary>로컬 usage HTTP 리스너를 localhost에만 바인딩한다 — 외부 노출 금지.</summary>
+    public string LocalHttpListenAddress { get; set; } = "127.0.0.1";
+    public int LocalHttpPort { get; set; } = 7089;
+
+    /// <summary>로컬에서 발급한 UsageAuthorization의 유효기간(분).</summary>
+    public int LocalUsageAuthorizationTtlMinutes { get; set; } = 10;
 
     public string AgentVersion { get; set; } = "0.1.0";
 

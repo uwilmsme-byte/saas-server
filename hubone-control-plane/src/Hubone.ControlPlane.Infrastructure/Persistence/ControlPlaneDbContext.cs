@@ -1,4 +1,5 @@
 using Hubone.ControlPlane.Domain;
+using Hubone.ControlPlane.Domain.Usage;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hubone.ControlPlane.Infrastructure.Persistence;
@@ -17,6 +18,17 @@ public class ControlPlaneDbContext : DbContext
     public DbSet<FeatureEntitlement> FeatureEntitlements => Set<FeatureEntitlement>();
     public DbSet<DeviceHeartbeat> DeviceHeartbeats => Set<DeviceHeartbeat>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public DbSet<UsageServiceCatalog> UsageServiceCatalogs => Set<UsageServiceCatalog>();
+    public DbSet<UsagePlanAllowance> UsagePlanAllowances => Set<UsagePlanAllowance>();
+    public DbSet<TenantUsagePolicy> TenantUsagePolicies => Set<TenantUsagePolicy>();
+    public DbSet<UsageEvent> UsageEvents => Set<UsageEvent>();
+    public DbSet<UsageMonthlySummary> UsageMonthlySummaries => Set<UsageMonthlySummary>();
+    public DbSet<UsageAuthorization> UsageAuthorizations => Set<UsageAuthorization>();
+    public DbSet<UsageAlert> UsageAlerts => Set<UsageAlert>();
+    public DbSet<RateCard> RateCards => Set<RateCard>();
+    public DbSet<RateCardItem> RateCardItems => Set<RateCardItem>();
+    public DbSet<TenantPortalApiKey> TenantPortalApiKeys => Set<TenantPortalApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -81,6 +93,87 @@ public class ControlPlaneDbContext : DbContext
             // 감사 로그는 append-only 성격이라 Tenant/Device 삭제에 종속시키지 않는다(참조 무결성 강제 안 함).
             e.HasIndex(x => x.TenantId);
             e.HasIndex(x => x.DeviceId);
+        });
+
+        modelBuilder.Entity<UsageServiceCatalog>(e =>
+        {
+            e.HasIndex(x => x.ServiceCode).IsUnique();
+        });
+
+        modelBuilder.Entity<UsagePlanAllowance>(e =>
+        {
+            e.Property(x => x.IncludedQuantity).HasPrecision(18, 4);
+            e.Property(x => x.HardLimitQuantity).HasPrecision(18, 4);
+            e.Property(x => x.OfflineEmergencyAllowance).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.PlanCode, x.ServiceCode }).IsUnique();
+        });
+
+        modelBuilder.Entity<TenantUsagePolicy>(e =>
+        {
+            e.Property(x => x.IncludedQuantityOverride).HasPrecision(18, 4);
+            e.Property(x => x.HardLimitQuantityOverride).HasPrecision(18, 4);
+            e.Property(x => x.OfflineEmergencyAllowanceOverride).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.TenantId, x.ServiceCode }).IsUnique();
+        });
+
+        modelBuilder.Entity<UsageEvent>(e =>
+        {
+            e.Property(x => x.Quantity).HasPrecision(18, 4);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Source).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.EventId).IsUnique(); // 중복 전송 방지의 핵심
+            e.HasIndex(x => new { x.TenantId, x.ServiceCode, x.OccurredAtUtc });
+            e.HasIndex(x => x.DeviceId);
+            // 원장은 append-only이며 Tenant/Device 삭제 정책과 독립적으로 남아야 하므로 FK 강제하지 않는다.
+        });
+
+        modelBuilder.Entity<UsageMonthlySummary>(e =>
+        {
+            e.Property(x => x.IncludedQuantity).HasPrecision(18, 4);
+            e.Property(x => x.ConsumedQuantity).HasPrecision(18, 4);
+            e.Property(x => x.PendingQuantity).HasPrecision(18, 4);
+            e.Property(x => x.RemainingQuantity).HasPrecision(18, 4);
+            e.Property(x => x.HardLimitQuantity).HasPrecision(18, 4);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TenantId, x.ServiceCode, x.PeriodStartUtc }).IsUnique();
+        });
+
+        modelBuilder.Entity<UsageAuthorization>(e =>
+        {
+            e.Property(x => x.RequestedQuantity).HasPrecision(18, 4);
+            e.Property(x => x.ApprovedQuantity).HasPrecision(18, 4);
+            e.Property(x => x.Decision).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.AuthorizationId).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.DeviceId, x.CreatedAtUtc });
+        });
+
+        modelBuilder.Entity<UsageAlert>(e =>
+        {
+            e.Property(x => x.AlertType).HasConversion<string>().HasMaxLength(64);
+            e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(32);
+            // 동일 (Tenant, Service, AlertType, Period, DedupeKey) 조합의 임계치 알림은 한 번만 발송한다.
+            e.HasIndex(x => new { x.TenantId, x.ServiceCode, x.AlertType, x.PeriodStartUtc, x.DedupeKey });
+        });
+
+        modelBuilder.Entity<RateCard>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.Version).IsUnique();
+            e.HasMany(x => x.Items).WithOne(x => x.RateCard!)
+                .HasForeignKey(x => x.RateCardId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RateCardItem>(e =>
+        {
+            e.Property(x => x.UnitPrice).HasPrecision(18, 4);
+            e.Property(x => x.MinimumBillableQuantity).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.RateCardId, x.ServiceCode }).IsUnique();
+        });
+
+        modelBuilder.Entity<TenantPortalApiKey>(e =>
+        {
+            e.HasIndex(x => x.KeyHash).IsUnique();
+            e.HasIndex(x => x.TenantId);
         });
     }
 }

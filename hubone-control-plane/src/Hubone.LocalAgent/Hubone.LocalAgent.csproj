@@ -11,7 +11,13 @@
     <ProjectReference Include="..\Hubone.Shared\Hubone.Shared.csproj" />
   </ItemGroup>
 
+  <!-- Worker Service이지만 "/local/usage/*" loopback HTTP API를 hosting하기 위해 ASP.NET Core를 추가 참조한다. -->
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.10" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
   </ItemGroup>

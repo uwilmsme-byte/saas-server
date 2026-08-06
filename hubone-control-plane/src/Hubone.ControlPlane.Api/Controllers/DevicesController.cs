@@ -6,6 +6,7 @@ using Hubone.ControlPlane.Infrastructure.Options;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.ControlPlane.Infrastructure.Security;
 using Hubone.ControlPlane.Infrastructure.Services;
+using Hubone.ControlPlane.Infrastructure.Services.Usage;
 using Hubone.Shared.Dto;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -25,6 +26,7 @@ public class DevicesController : ControllerBase
     private readonly ControlPlaneDbContext _db;
     private readonly IAuditLogService _audit;
     private readonly IEntitlementIssuer _entitlementIssuer;
+    private readonly IUsageAlertService _usageAlertService;
     private readonly ControlPlaneOptions _options;
     private readonly ILogger<DevicesController> _logger;
 
@@ -32,12 +34,14 @@ public class DevicesController : ControllerBase
         ControlPlaneDbContext db,
         IAuditLogService audit,
         IEntitlementIssuer entitlementIssuer,
+        IUsageAlertService usageAlertService,
         IOptions<ControlPlaneOptions> options,
         ILogger<DevicesController> logger)
     {
         _db = db;
         _audit = audit;
         _entitlementIssuer = entitlementIssuer;
+        _usageAlertService = usageAlertService;
         _options = options.Value;
         _logger = logger;
     }
@@ -145,6 +149,9 @@ public class DevicesController : ControllerBase
             AppVersion = request.AppVersion,
             HealthStatus = healthStatus,
             ErrorCodesJson = request.ErrorCodes is { Count: > 0 } ? JsonSerializer.Serialize(request.ErrorCodes) : null,
+            UsageQueueLength = request.UsageQueueLength,
+            UsageQueueOldestPendingAtUtc = request.UsageQueueOldestPendingAtUtc,
+            UsageLastSyncSuccessAtUtc = request.UsageLastSyncSuccessAtUtc,
         };
         _db.DeviceHeartbeats.Add(heartbeat);
 
@@ -160,6 +167,14 @@ public class DevicesController : ControllerBase
         }
 
         await _db.SaveChangesAsync(ct);
+
+        // 사용량 큐가 오래 동기화되지 않으면 운영자 알림 — 큐 자체가 없으면(값 null) 검사하지 않는다.
+        if (request.UsageQueueLength is > 0 or null && request.UsageLastSyncSuccessAtUtc is not null)
+        {
+            await _usageAlertService.CheckQueueSyncStaleAsync(
+                device.TenantId, device.Id, request.UsageLastSyncSuccessAtUtc,
+                TimeSpan.FromHours(_options.UsageQueueSyncStaleHours), ct);
+        }
 
         return Ok(new HeartbeatResponse { ServerTimeUtc = DateTime.UtcNow });
     }

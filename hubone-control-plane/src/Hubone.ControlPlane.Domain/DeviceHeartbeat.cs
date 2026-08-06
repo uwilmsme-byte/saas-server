@@ -26,5 +26,10 @@ public class DeviceHeartbeat
     /// <summary>최근 오류 코드 요약 (예: ["PBX_UNIT_INACTIVE","DISK_LOW"]) — JSON 배열 문자열.</summary>
     public string? ErrorCodesJson { get; set; }
 
+    /// <summary>Local Agent 사용량 큐 요약 (2단계 추가) — 큐 길이/가장 오래된 미전송 시각/마지막 동기화 성공 시각.</summary>
+    public int? UsageQueueLength { get; set; }
+    public DateTime? UsageQueueOldestPendingAtUtc { get; set; }
+    public DateTime? UsageLastSyncSuccessAtUtc { get; set; }
+
     public Device? Device { get; set; }
 }

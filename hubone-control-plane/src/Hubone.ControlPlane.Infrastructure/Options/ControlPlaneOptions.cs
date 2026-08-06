@@ -9,8 +9,8 @@ public sealed class ControlPlaneOptions
 {
     public const string SectionName = "ControlPlane";
 
-    /// <summary>Local Agent heartbeat 권장 주기(초). 기본 5분.</summary>
-    public int HeartbeatIntervalSeconds { get; set; } = 300;
+    /// <summary>Local Agent heartbeat 권장 주기(초). 기본 20분.</summary>
+    public int HeartbeatIntervalSeconds { get; set; } = 1200;
 
     /// <summary>Local Agent entitlement 갱신 권장 주기(초). 기본 24시간.</summary>
     public int EntitlementRefreshIntervalSeconds { get; set; } = 86400;
@@ -33,4 +33,12 @@ public sealed class ControlPlaneOptions
 
     /// <summary>초기 MVP 운영자 API 인증용 API key. 향후 OAuth/관리자 계정으로 교체 예정.</summary>
     public string AdminApiKey { get; set; } = string.Empty;
+
+    // --- 2단계: 사용량 계량 ---
+
+    /// <summary>온라인 UsageAuthorization의 유효기간(분). 이 시간 안에 complete/cancel이 와야 한다.</summary>
+    public int UsageAuthorizationTtlMinutes { get; set; } = 10;
+
+    /// <summary>이 시간(시) 동안 Local Agent의 usage 큐 동기화 성공이 없으면 QueueSyncStale 알림을 낸다.</summary>
+    public int UsageQueueSyncStaleHours { get; set; } = 24;
 }

@@ -55,3 +55,50 @@ public enum ActorType
     Admin,
     Device
 }
+
+public enum UsageEventStatus
+{
+    Pending,
+    Accepted,
+    Rejected,
+    Cancelled
+}
+
+public enum UsageEventSource
+{
+    LocalAgent,
+    ServerIntegration,
+    ManualAdjustment
+}
+
+public enum UsageSummaryStatus
+{
+    Normal,
+    Warning,
+    LimitReached,
+    Blocked
+}
+
+public enum RateCardStatus
+{
+    Draft,
+    Active,
+    Retired
+}
+
+public enum UsageAlertType
+{
+    ThresholdReached,
+    HardLimitReached,
+    OfflineAllowanceThresholdReached,
+    OfflineAllowanceExceeded,
+    UsageSpike,
+    QueueSyncStale,
+}
+
+public enum UsageAlertSeverity
+{
+    Info,
+    Warning,
+    Critical
+}

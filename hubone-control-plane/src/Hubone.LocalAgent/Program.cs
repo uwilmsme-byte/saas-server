@@ -1,12 +1,19 @@
+using System.Net;
 using Hubone.LocalAgent;
 using Hubone.LocalAgent.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Hubone.LocalAgent.Options;
 using Hubone.LocalAgent.Security;
 using Hubone.LocalAgent.Services;
+using Hubone.LocalAgent.Usage;
 using Hubone.Shared.Crypto;
 using Microsoft.Extensions.Options;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
 // systemd 저널/구조화 로그 수집을 염두에 두고 콘솔 로그를 JSON으로 남긴다.
 builder.Logging.AddJsonConsole();
@@ -15,6 +22,16 @@ builder.Logging.AddJsonConsole();
 builder.Services.AddSystemd();
 
 builder.Services.Configure<LocalAgentOptions>(builder.Configuration.GetSection(LocalAgentOptions.SectionName));
+
+// "/local/usage/*"는 다른 로컬 프로세스(HUBONE 앱 등)만 호출할 수 있어야 한다 — loopback에만 바인딩한다.
+// 이 값을 0.0.0.0 등으로 바꾸는 것은 원격 명령 실행 통로를 여는 것과 같은 위험이므로 절대 금지.
+builder.WebHost.ConfigureKestrel((context, options) =>
+{
+    var localAgentSection = context.Configuration.GetSection(LocalAgentOptions.SectionName);
+    var listenAddress = localAgentSection["LocalHttpListenAddress"] ?? "127.0.0.1";
+    var port = int.TryParse(localAgentSection["LocalHttpPort"], out var p) ? p : 7089;
+    options.Listen(IPAddress.Parse(listenAddress), port);
+});
 
 builder.Services.AddHttpClient<ControlPlaneApiClient>((sp, client) =>
 {
@@ -56,7 +73,28 @@ builder.Services.AddSingleton(sp =>
     return new SystemStatusCollector(options, logger);
 });
 
+// --- 2단계: 사용량 계량 ---
+
+builder.Services.AddSingleton<UsageQueueStore>();
+
+builder.Services.AddSingleton(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<LocalAgentOptions>>().Value;
+    var logger = sp.GetRequiredService<ILogger<LocalUsagePolicyCacheStore>>();
+    return new LocalUsagePolicyCacheStore(options.UsagePolicyCacheFilePath, logger);
+});
+
+builder.Services.AddSingleton<LocalUsageAuthorizationService>();
+
+// UsageQueueSyncWorker는 다른 곳(AgentWorker의 heartbeat 요약, 상태 조회)에서도 참조해야 하므로
+// 싱글턴으로 등록하고, 같은 인스턴스를 hosted service로도 구동한다.
+builder.Services.AddSingleton<UsageQueueSyncWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<UsageQueueSyncWorker>());
+
 builder.Services.AddHostedService<AgentWorker>();
 
-var host = builder.Build();
-host.Run();
+var app = builder.Build();
+
+app.MapLocalUsageEndpoints();
+
+app.Run();

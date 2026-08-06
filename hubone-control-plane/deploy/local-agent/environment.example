@@ -13,8 +13,25 @@ LocalAgent__CredentialFilePath=/etc/hubone-agent/device-credential.json
 LocalAgent__EntitlementCacheFilePath=/var/lib/hubone-agent/entitlement-cache.json
 LocalAgent__StatusFilePath=/var/lib/hubone-agent/status.json
 
-LocalAgent__HeartbeatIntervalSeconds=300
+LocalAgent__HeartbeatIntervalSeconds=1200
 LocalAgent__EntitlementRefreshIntervalSeconds=86400
 LocalAgent__GracePeriodDays=30
 
 LocalAgent__AgentVersion=0.1.0
+
+# --- 2단계: 사용량 계량 ---
+# 내구성 있는 로컬 usage 큐(SQLite) 및 usage policy 캐시. entitlement 캐시와 달리 서명하지 않는다
+# (README "Entitlement 갱신과 오프라인 캐시 동작 방식" / "2단계" 절 참고).
+LocalAgent__UsageQueueDbPath=/var/lib/hubone-agent/usage-queue.db
+LocalAgent__UsagePolicyCacheFilePath=/var/lib/hubone-agent/usage-policy-cache.json
+
+LocalAgent__UsageQueueSyncIntervalSeconds=60
+LocalAgent__UsageQueueBatchSize=50
+LocalAgent__UsageQueueRetentionDays=14
+LocalAgent__UsageQueueMaxPendingItems=20000
+
+# "/local/usage/*" API는 반드시 loopback에만 바인딩한다 — 0.0.0.0 등으로 바꾸지 말 것
+# (원격에서 사용량 판단을 호출/조작할 수 있게 되는 것과 같은 위험).
+LocalAgent__LocalHttpListenAddress=127.0.0.1
+LocalAgent__LocalHttpPort=7089
+LocalAgent__LocalUsageAuthorizationTtlMinutes=10

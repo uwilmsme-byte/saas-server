@@ -44,6 +44,11 @@ public sealed class HeartbeatRequest
     public string HealthStatus { get; set; } = "Healthy";
 
     public List<string>? ErrorCodes { get; set; }
+
+    /// <summary>2단계 추가: Local Agent 사용량 큐 요약. 큐가 없거나 비어있으면 모두 null/0.</summary>
+    public int? UsageQueueLength { get; set; }
+    public DateTime? UsageQueueOldestPendingAtUtc { get; set; }
+    public DateTime? UsageLastSyncSuccessAtUtc { get; set; }
 }
 
 public sealed class HeartbeatResponse

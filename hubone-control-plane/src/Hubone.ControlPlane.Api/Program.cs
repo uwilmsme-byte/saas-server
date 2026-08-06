@@ -3,6 +3,7 @@ using Hubone.ControlPlane.Infrastructure.Options;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.ControlPlane.Infrastructure.Seed;
 using Hubone.ControlPlane.Infrastructure.Services;
+using Hubone.ControlPlane.Infrastructure.Services.Usage;
 using Hubone.Shared.Crypto;
 using Hubone.Shared.Dto;
 using Microsoft.AspNetCore.Authentication;
@@ -33,6 +34,14 @@ builder.Services.AddScoped<IAuditLogService, AuditLogService>();
 builder.Services.AddScoped<IEntitlementIssuer, EntitlementIssuer>();
 builder.Services.AddScoped<IAdminAuthorizationService, ApiKeyAdminAuthorizationService>();
 
+// --- 2단계: 사용량 계량 ---
+builder.Services.AddScoped<IUsagePolicyResolver, UsagePolicyResolver>();
+builder.Services.AddScoped<IUsageSummaryService, UsageSummaryService>();
+builder.Services.AddScoped<IUsageAlertService, UsageAlertService>();
+builder.Services.AddScoped<IUsageEventIngestionService, UsageEventIngestionService>();
+builder.Services.AddScoped<IUsageAuthorizationService, UsageAuthorizationService>();
+builder.Services.AddScoped<UsageEntitlementGate>();
+
 // Ed25519 signer는 프로세스 전체에서 하나만 필요하다 (private key는 여기, Control Plane에만 존재).
 builder.Services.AddSingleton(_ =>
 {
@@ -55,7 +64,8 @@ builder.Services.AddSingleton(_ =>
 builder.Services
     .AddAuthentication()
     .AddScheme<AuthenticationSchemeOptions, AdminApiKeyAuthenticationHandler>(AdminApiKeyAuthenticationHandler.SchemeName, _ => { })
-    .AddScheme<AuthenticationSchemeOptions, DeviceCredentialAuthenticationHandler>(DeviceCredentialAuthenticationHandler.SchemeName, _ => { });
+    .AddScheme<AuthenticationSchemeOptions, DeviceCredentialAuthenticationHandler>(DeviceCredentialAuthenticationHandler.SchemeName, _ => { })
+    .AddScheme<AuthenticationSchemeOptions, TenantPortalAuthenticationHandler>(TenantPortalAuthenticationHandler.SchemeName, _ => { });
 
 builder.Services.AddAuthorization(options =>
 {
@@ -73,7 +83,7 @@ builder.Services.AddSwaggerGen(c =>
     {
         Title = "HUBONE Control Plane API",
         Version = "v1",
-        Description = "병원 현장 장비 등록, entitlement 발급, 운영자 관리 API (1단계).",
+        Description = "병원 현장 장비 등록, entitlement 발급, 사용량 계량/한도, 운영자 관리 API (1~2단계).",
     });
 
     c.AddSecurityDefinition(AdminApiKeyAuthenticationHandler.SchemeName, new OpenApiSecurityScheme
@@ -98,6 +108,22 @@ builder.Services.AddSwaggerGen(c =>
         Type = SecuritySchemeType.ApiKey,
         In = ParameterLocation.Header,
         Description = "Device 등록 시 발급된 credential. 헤더: " + DeviceAuthHeaders.DeviceCredential,
+    });
+
+    c.AddSecurityDefinition("PortalTenantId", new OpenApiSecurityScheme
+    {
+        Name = PortalAuthHeaders.TenantId,
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Description = "병원 포털 Tenant UUID. 헤더: " + PortalAuthHeaders.TenantId,
+    });
+
+    c.AddSecurityDefinition("PortalApiKey", new OpenApiSecurityScheme
+    {
+        Name = PortalAuthHeaders.ApiKey,
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Description = "병원 포털 API key. 헤더: " + PortalAuthHeaders.ApiKey,
     });
 });
 

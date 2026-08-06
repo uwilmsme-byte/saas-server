@@ -340,6 +340,50 @@ public class AdminController : ControllerBase
         return Ok(items.Select(MapAuditLog).ToList());
     }
 
+    /// <summary>
+    /// 병원 포털(2단계)이 자기 Tenant 데이터만 조회할 수 있도록 하는 API key 발급.
+    /// 원문은 이 응답에서만 반환되고 DB에는 해시만 저장된다 — enrollment token/device credential과 동일한 패턴.
+    /// </summary>
+    [HttpPost("tenants/{tenantId:guid}/portal-api-keys")]
+    public async Task<ActionResult<IssuePortalApiKeyResponse>> IssuePortalApiKey(Guid tenantId, CancellationToken ct)
+    {
+        var tenantExists = await _db.Tenants.AnyAsync(t => t.Id == tenantId, ct);
+        if (!tenantExists)
+        {
+            return NotFound();
+        }
+
+        var plaintext = SecretHasher.GenerateSecret();
+        _db.TenantPortalApiKeys.Add(new Hubone.ControlPlane.Domain.Usage.TenantPortalApiKey
+        {
+            TenantId = tenantId,
+            KeyHash = SecretHasher.Hash(plaintext),
+        });
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.LogAsync(ActorType.Admin, AdminActorId(), AuditActions.TenantPortalApiKeyIssued, "TenantPortalApiKey", tenantId.ToString(),
+            tenantId: tenantId, ct: ct);
+
+        return Ok(new IssuePortalApiKeyResponse { TenantId = tenantId, ApiKey = plaintext });
+    }
+
+    [HttpPost("tenants/{tenantId:guid}/portal-api-keys/revoke-all")]
+    public async Task<IActionResult> RevokePortalApiKeys(Guid tenantId, CancellationToken ct)
+    {
+        var keys = await _db.TenantPortalApiKeys.Where(k => k.TenantId == tenantId && !k.IsRevoked).ToListAsync(ct);
+        foreach (var key in keys)
+        {
+            key.IsRevoked = true;
+            key.RevokedAtUtc = DateTime.UtcNow;
+        }
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.LogAsync(ActorType.Admin, AdminActorId(), AuditActions.TenantPortalApiKeyRevoked, "TenantPortalApiKey", tenantId.ToString(),
+            tenantId: tenantId, metadata: new { revokedCount = keys.Count }, ct: ct);
+
+        return NoContent();
+    }
+
     private string AdminActorId() => User.Identity?.Name ?? "admin";
 
     private static TenantResponse MapTenant(Tenant t) => new()
@@ -400,6 +444,9 @@ public class AdminController : ControllerBase
         AppVersion = h.AppVersion,
         HealthStatus = h.HealthStatus.ToString(),
         ErrorCodes = ParseErrorCodes(h.ErrorCodesJson),
+        UsageQueueLength = h.UsageQueueLength,
+        UsageQueueOldestPendingAtUtc = h.UsageQueueOldestPendingAtUtc,
+        UsageLastSyncSuccessAtUtc = h.UsageLastSyncSuccessAtUtc,
     };
 
     private static AuditLogResponse MapAuditLog(AuditLog a) => new()

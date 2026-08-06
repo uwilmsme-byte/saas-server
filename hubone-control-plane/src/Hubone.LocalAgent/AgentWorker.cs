@@ -2,6 +2,7 @@ using Hubone.LocalAgent.Diagnostics;
 using Hubone.LocalAgent.Options;
 using Hubone.LocalAgent.Security;
 using Hubone.LocalAgent.Services;
+using Hubone.LocalAgent.Usage;
 using Hubone.Shared.Dto;
 using Hubone.Shared.Entitlements;
 using Microsoft.Extensions.Options;
@@ -21,6 +22,8 @@ public sealed class AgentWorker : BackgroundService
     private readonly DeviceCredentialStore _credentialStore;
     private readonly EntitlementCacheStore _entitlementCacheStore;
     private readonly SystemStatusCollector _statusCollector;
+    private readonly UsageQueueStore _usageQueueStore;
+    private readonly UsageQueueSyncWorker _usageQueueSyncWorker;
     private readonly ILogger<AgentWorker> _logger;
     private readonly ExponentialBackoff _backoff;
 
@@ -34,6 +37,8 @@ public sealed class AgentWorker : BackgroundService
         DeviceCredentialStore credentialStore,
         EntitlementCacheStore entitlementCacheStore,
         SystemStatusCollector statusCollector,
+        UsageQueueStore usageQueueStore,
+        UsageQueueSyncWorker usageQueueSyncWorker,
         ILogger<AgentWorker> logger)
     {
         _options = options.Value;
@@ -41,6 +46,8 @@ public sealed class AgentWorker : BackgroundService
         _credentialStore = credentialStore;
         _entitlementCacheStore = entitlementCacheStore;
         _statusCollector = statusCollector;
+        _usageQueueStore = usageQueueStore;
+        _usageQueueSyncWorker = usageQueueSyncWorker;
         _logger = logger;
         _backoff = new ExponentialBackoff(
             TimeSpan.FromSeconds(_options.BackoffBaseSeconds),
@@ -148,8 +155,14 @@ public sealed class AgentWorker : BackgroundService
     private async Task SendHeartbeatAsync(DeviceCredentialRecord credential, CancellationToken ct)
     {
         var payload = await _statusCollector.CollectAsync(ct);
+
+        var (queueLength, oldestPendingAtUtc) = await _usageQueueStore.GetQueueSummaryAsync(ct);
+        payload.UsageQueueLength = queueLength;
+        payload.UsageQueueOldestPendingAtUtc = oldestPendingAtUtc;
+        payload.UsageLastSyncSuccessAtUtc = _usageQueueSyncWorker.LastSyncSuccessAtUtc;
+
         await _apiClient.SendHeartbeatAsync(credential.DeviceId, credential.Credential, payload, ct);
-        _logger.LogInformation("Heartbeat sent. health={Health}", payload.HealthStatus);
+        _logger.LogInformation("Heartbeat sent. health={Health} usageQueueLength={QueueLength}", payload.HealthStatus, queueLength);
         WriteStatusSnapshot(lastResult: "ok", isHeartbeat: true);
     }
 

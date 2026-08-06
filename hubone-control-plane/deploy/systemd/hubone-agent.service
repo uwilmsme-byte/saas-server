@@ -6,6 +6,10 @@
 #   - 환경변수 파일:  /etc/hubone-agent/environment
 #   - credential/캐시: /etc/hubone-agent/, /var/lib/hubone-agent/ (hubone 사용자만 접근 가능해야 함)
 #
+# 2단계(사용량 계량) 추가: 이 에이전트는 127.0.0.1:7089(기본값)에서 "/local/usage/*" HTTP API를
+# 함께 띄운다. HUBONE 앱 등 같은 서버의 다른 프로세스가 유료 기능 호출 전 사용 가능 여부를 물어보는
+# 용도이며, 절대 0.0.0.0 등 외부 인터페이스로 노출하면 안 된다(LocalAgent__LocalHttpListenAddress 참고).
+#
 # 설치 예:
 #   sudo useradd --system --no-create-home --shell /usr/sbin/nologin hubone
 #   sudo mkdir -p /opt/hubone-agent /etc/hubone-agent /var/lib/hubone-agent

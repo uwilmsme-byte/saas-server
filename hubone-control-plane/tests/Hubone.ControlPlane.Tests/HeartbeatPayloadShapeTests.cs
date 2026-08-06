@@ -48,6 +48,9 @@ public class HeartbeatPayloadShapeTests
             nameof(HeartbeatRequest.AppVersion),
             nameof(HeartbeatRequest.HealthStatus),
             nameof(HeartbeatRequest.ErrorCodes),
+            nameof(HeartbeatRequest.UsageQueueLength),
+            nameof(HeartbeatRequest.UsageQueueOldestPendingAtUtc),
+            nameof(HeartbeatRequest.UsageLastSyncSuccessAtUtc),
         };
 
         var actual = typeof(HeartbeatRequest).GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name).ToHashSet();

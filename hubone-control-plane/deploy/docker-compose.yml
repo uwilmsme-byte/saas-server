@@ -35,7 +35,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ConnectionStrings__ControlPlaneDb: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-hubone_control_plane};Username=${POSTGRES_USER:-hubone};Password=${POSTGRES_PASSWORD:-hubone_dev_password}"
-      ControlPlane__HeartbeatIntervalSeconds: ${CONTROLPLANE_HEARTBEAT_INTERVAL_SECONDS:-300}
+      ControlPlane__HeartbeatIntervalSeconds: ${CONTROLPLANE_HEARTBEAT_INTERVAL_SECONDS:-1200}
       ControlPlane__EntitlementRefreshIntervalSeconds: ${CONTROLPLANE_ENTITLEMENT_REFRESH_INTERVAL_SECONDS:-86400}
       ControlPlane__GracePeriodDays: ${CONTROLPLANE_GRACE_PERIOD_DAYS:-30}
       ControlPlane__EnrollmentTokenTtlMinutes: ${CONTROLPLANE_ENROLLMENT_TOKEN_TTL_MINUTES:-60}

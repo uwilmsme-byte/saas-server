@@ -24,4 +24,15 @@ public static class AuditActions
     public const string DeviceEnrolled = "device.enrolled";
     public const string DeviceRevoked = "device.revoked";
     public const string EntitlementChanged = "entitlement.changed";
+
+    public const string UsagePolicyChanged = "usage.policy.changed";
+    public const string UsageHardLimitChanged = "usage.hard_limit.changed";
+    public const string UsageManualAdjustment = "usage.manual_adjustment";
+    public const string RateCardCreated = "usage.rate_card.created";
+    public const string RateCardActivated = "usage.rate_card.activated";
+    public const string UsageEventPermanentlyRejected = "usage.event.permanently_rejected";
+    public const string DeviceSyncFailureRepeated = "device.sync_failure.repeated";
+    public const string UsageOfflineEmergencyAllowanceExceeded = "usage.offline_emergency_allowance.exceeded";
+    public const string TenantPortalApiKeyIssued = "tenant_portal_api_key.issued";
+    public const string TenantPortalApiKeyRevoked = "tenant_portal_api_key.revoked";
 }

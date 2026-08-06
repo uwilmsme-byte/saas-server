@@ -60,6 +60,48 @@ public sealed class ControlPlaneApiClient
         return (await response.Content.ReadFromJsonAsync<DeviceConfigResponse>(cancellationToken: ct))!;
     }
 
+    // --- 2단계: 사용량 계량 ---
+
+    public async Task<UsageEventBatchResponse> SendUsageEventBatchAsync(Guid deviceId, string credential, UsageEventBatchRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "api/devices/usage-events/batch")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "usage-events-batch", ct);
+        return (await response.Content.ReadFromJsonAsync<UsageEventBatchResponse>(cancellationToken: ct))!;
+    }
+
+    public async Task<UsagePolicyResponse> GetUsagePolicyAsync(Guid deviceId, string credential, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Get, "api/devices/usage-policy");
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "usage-policy", ct);
+        return (await response.Content.ReadFromJsonAsync<UsagePolicyResponse>(cancellationToken: ct))!;
+    }
+
+    /// <summary>
+    /// 온라인 상태에서만 성공한다 — 중앙이 최신 소비량 기준으로 판단한 결과를 그 자리에서 받는다.
+    /// 실패(타임아웃/네트워크 오류/5xx)하면 호출부가 오프라인 평가로 폴백해야 한다.
+    /// </summary>
+    public async Task<UsageAuthorizationResponse> CreateUsageAuthorizationAsync(Guid deviceId, string credential, UsageAuthorizationRequest request, CancellationToken ct)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "api/devices/usage-authorizations")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddDeviceAuth(httpRequest, deviceId, credential);
+
+        using var response = await _http.SendAsync(httpRequest, ct);
+        await EnsureSuccessAsync(response, "usage-authorizations", ct);
+        return (await response.Content.ReadFromJsonAsync<UsageAuthorizationResponse>(cancellationToken: ct))!;
+    }
+
     private static void AddDeviceAuth(HttpRequestMessage request, Guid deviceId, string credential)
     {
         request.Headers.Add(DeviceAuthHeaders.DeviceId, deviceId.ToString());
