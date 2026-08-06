@@ -289,6 +289,49 @@ curl -s "$BASE/api/admin/tenants/$TENANT_ID/devices" -H "X-Hubone-Admin-Api-Key:
 
 ---
 
+## 운영 콘솔 (Admin UI)
+
+Swagger만으로 운영하기 번거로운 일상 작업(가입병원 등록, 병원 서버 상태 확인, 진단 요청, 원격조치,
+릴리스 발행)을 위한 정적 웹 UI. 별도 프론트엔드 빌드체인 없이 `Hubone.ControlPlane.Api/wwwroot/admin/`
+아래 바닐라 HTML/CSS/JS로 구현했고, HUBONE 직원포털(`macai/deskchat/static/portal/`)의 색상·컴포넌트
+패턴(`.p-header`/`.p-card`/`.p-tabs`/`.pill` 배지 등)을 그대로 이식해 톤을 맞췄다.
+
+**접속**: API가 뜬 상태에서 `http://localhost:8080/admin/` (Swagger와 같은 호스트, 별도 포트 없음).
+
+**용어**: 화면에서는 코드의 `Tenant`/`Device`를 각각 **가입병원**/**병원 서버**로 표기한다 — `Device`는
+물리적 PC가 아니라 "병원 현장에 설치된 HUBONE 서버(우분투) 한 대"를 뜻하며, SaaS 입장에서는 이것이
+곧 그 병원의 클라이언트다(`DeviceType.WindowsClient`는 향후 직원 PC까지 확장하기 위해 이미 열어둔
+값이고 아직 미사용).
+
+**인증**: 아직 세션/로그인 시스템이 없어, 최초 진입 시 `X-Hubone-Admin-Api-Key` 값을 입력하면
+`localStorage`에 저장해두고 이후 모든 API 호출에 자동으로 첨부한다(`js/auth.js` 한 파일에 격리 —
+나중에 실제 로그인/OAuth로 바꿀 때 이 파일만 교체하면 된다). 정적 파일 자체는 인증 없이 서빙되지만
+(`app.UseStaticFiles()`), 데이터 조회/변경은 전부 Admin API key 없이는 401이라 안전하다.
+
+**화면 구성**:
+
+| 메뉴 | 내용 |
+|---|---|
+| 대시보드 | 가입병원/병원 서버 수, 24시간 이상 연락 끊긴 서버, 미확인 알림(사용량/업데이트/원격지원), 승인 대기 중인 진단·원격조치 건수 |
+| 가입병원 | 목록/검색/등록, 상세 화면 안에 지점·병원 서버·사용량·entitlement·원격지원 서브탭 |
+| 업데이트 | 릴리스 등록(artifact 업로드)/발행/철회, 배포 Ring 관리, 배포 이력(일시정지/재개/취소) |
+| 감사 로그 | 전체 또는 특정 가입병원 기준 AuditLog 조회 |
+
+가입병원 상세의 "병원 서버" 탭에서 지점별 1회용 등록 토큰을 발급하고, 서버 클릭 시 heartbeat 이력과
+회수(revoke) 버튼이 있는 상세 화면으로 이동한다. "원격지원" 탭에서 진단 요청/원격조치를 생성하면
+병원 승인 전까지는 4단계 설계대로 어떤 수집·실행도 시작되지 않는다 — 이 화면은 요청을 "만들기"만
+할 뿐, 승인은 여전히 병원 쪽 HUBONE 앱(Local UI)에서만 이뤄진다.
+
+**이번 구현에서 추가한 백엔드 엔드포인트** (UI가 필요로 해서 새로 만든 것, 그 외는 기존 Admin API 재사용):
+- `GET /api/admin/tenants` — 가입병원 목록(검색, 지점/서버 수 포함)
+- `GET /api/admin/dashboard-summary` — 대시보드 요약 집계
+- `DeviceSummaryResponse.SiteId` 필드 추가 — UI가 병원 서버 목록에서 바로 진단 요청을 만들 때 지점을 알아야 하기 때문
+
+**다음 단계로 남긴 것**: 실제 로그인/세션(OAuth), 사용량/업데이트/원격지원 화면의 실시간 폴링(현재는
+탭 진입 시 1회 조회), 알림 목록 자체를 클릭해 상세로 이동하는 기능(지금은 대시보드 숫자만 표시).
+
+---
+
 ## 2단계: 사용량 계량 · 월 한도 · 과금 원장
 
 ### 데이터 흐름 개요
@@ -917,7 +960,8 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 - OS/커널/드라이버 업데이트, Asterisk 자체의 패키지 업데이트 (범위에서 명시적으로 제외)
 - 클라우드 AI 공급자(Azure Speech, Grok/LLM 등)·SMS/LMS/MMS/알림톡/WhatsApp의 실제 API 호출 구현
 - 사용량 급증 탐지의 AI/통계 기반 고도화 (2단계와 동일 — 규칙 기반 임계치만)
-- 운영자 대시보드 UI, 병원 포털 인증 UI (현재는 Swagger + API만 제공)
+- 병원 포털 인증 UI (운영자 대시보드는 "운영 콘솔(Admin UI)" 절 참고 — API key 기반으로 구현됨. 실제
+  로그인/세션(OAuth) 전환은 여전히 다음 단계)
 - mTLS/디바이스 인증서 기반 강화된 device 인증으로 전환
 - 실제 object storage(S3/Azure Blob) 연동 — 현재는 `IArtifactStorage`의 로컬 파일시스템 구현체만 존재
   (release artifact와 4단계 진단 번들이 함께 이 인터페이스를 쓰므로, 교체 시 두 용도 모두 자동 이전됨)
@@ -935,7 +979,7 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 ```bash
 cd hubone-control-plane
 dotnet build                      # 전체 솔루션 빌드 — 0 Warning / 0 Error 확인됨
-dotnet test                       # ControlPlane.Tests(83) + LocalAgent.Tests(36) + Updater.Tests(11) = 130 통과 확인됨
+dotnet test                       # ControlPlane.Tests(86) + LocalAgent.Tests(36) + Updater.Tests(11) = 133 통과 확인됨
 ```
 
 ### 완료 기준 테스트 매핑 — 1단계

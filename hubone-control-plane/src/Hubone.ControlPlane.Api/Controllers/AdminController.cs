@@ -40,6 +40,80 @@ public class AdminController : ControllerBase
         _options = options.Value;
     }
 
+    [HttpGet("tenants")]
+    public async Task<ActionResult<List<TenantListItemResponse>>> ListTenants([FromQuery] string? search, CancellationToken ct)
+    {
+        var query = _db.Tenants.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            query = query.Where(t => t.Name.Contains(search));
+        }
+
+        var tenants = await query.OrderBy(t => t.Name).ToListAsync(ct);
+        var result = new List<TenantListItemResponse>();
+        foreach (var tenant in tenants)
+        {
+            var siteCount = await _db.Sites.CountAsync(s => s.TenantId == tenant.Id, ct);
+            var deviceCount = await _db.Devices.CountAsync(d => d.TenantId == tenant.Id, ct);
+            var subscription = await _db.Subscriptions
+                .Where(s => s.TenantId == tenant.Id)
+                .OrderByDescending(s => s.CreatedAtUtc)
+                .FirstOrDefaultAsync(ct);
+
+            result.Add(new TenantListItemResponse
+            {
+                Id = tenant.Id,
+                Name = tenant.Name,
+                Status = tenant.Status.ToString(),
+                SiteCount = siteCount,
+                DeviceCount = deviceCount,
+                ActivePlanCode = subscription?.PlanCode,
+                CreatedAtUtc = tenant.CreatedAtUtc,
+            });
+        }
+        return Ok(result);
+    }
+
+    [HttpGet("dashboard-summary")]
+    public async Task<ActionResult<DashboardSummaryResponse>> GetDashboardSummary(CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var staleThreshold = now.AddHours(-24);
+
+        var tenantCount = await _db.Tenants.CountAsync(ct);
+        var activeDeviceCount = await _db.Devices.CountAsync(d => d.EnrollmentStatus == EnrollmentStatus.Active, ct);
+        var revokedDeviceCount = await _db.Devices.CountAsync(d => d.EnrollmentStatus == EnrollmentStatus.Revoked, ct);
+        var staleDeviceCount = await _db.Devices.CountAsync(d =>
+            d.EnrollmentStatus == EnrollmentStatus.Active &&
+            (d.LastSeenAtUtc == null || d.LastSeenAtUtc < staleThreshold), ct);
+
+        var usageAlerts = await _db.UsageAlerts.CountAsync(a => !a.Acknowledged, ct);
+        var updateAlerts = await _db.UpdateAlerts.CountAsync(a => !a.Acknowledged, ct);
+        var supportAlerts = await _db.SupportAlerts.CountAsync(a => !a.Acknowledged, ct);
+
+        var pendingDiagnostics = await _db.DiagnosticRequests.CountAsync(r =>
+            r.Status == Hubone.ControlPlane.Domain.DiagnosticRequestStatus.Requested ||
+            r.Status == Hubone.ControlPlane.Domain.DiagnosticRequestStatus.DeliveredToDevice ||
+            r.Status == Hubone.ControlPlane.Domain.DiagnosticRequestStatus.AwaitingClinicApproval, ct);
+        var pendingRemoteActions = await _db.RemoteActionRequests.CountAsync(a =>
+            a.Status == Hubone.ControlPlane.Domain.RemoteActionStatus.Requested ||
+            a.Status == Hubone.ControlPlane.Domain.RemoteActionStatus.DeliveredToDevice ||
+            a.Status == Hubone.ControlPlane.Domain.RemoteActionStatus.AwaitingClinicApproval, ct);
+
+        return Ok(new DashboardSummaryResponse
+        {
+            TenantCount = tenantCount,
+            ActiveDeviceCount = activeDeviceCount,
+            RevokedDeviceCount = revokedDeviceCount,
+            StaleDeviceCount = staleDeviceCount,
+            UnacknowledgedUsageAlertCount = usageAlerts,
+            UnacknowledgedUpdateAlertCount = updateAlerts,
+            UnacknowledgedSupportAlertCount = supportAlerts,
+            PendingDiagnosticApprovalCount = pendingDiagnostics,
+            PendingRemoteActionApprovalCount = pendingRemoteActions,
+        });
+    }
+
     [HttpPost("tenants")]
     public async Task<ActionResult<TenantResponse>> CreateTenant([FromBody] CreateTenantRequest request, CancellationToken ct)
     {
@@ -402,6 +476,7 @@ public class AdminController : ControllerBase
     private static DeviceSummaryResponse MapDeviceSummary(Device d, DeviceHeartbeat? latest) => new()
     {
         Id = d.Id,
+        SiteId = d.SiteId,
         DisplayName = d.DisplayName,
         DeviceType = d.DeviceType.ToString(),
         EnrollmentStatus = d.EnrollmentStatus.ToString(),

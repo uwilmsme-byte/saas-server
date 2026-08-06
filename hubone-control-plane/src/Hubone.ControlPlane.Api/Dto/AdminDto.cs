@@ -60,12 +60,14 @@ public class DeviceSummaryResponse
     public string? CurrentAppVersion { get; set; }
     public DateTime? LastSeenAtUtc { get; set; }
     public string? LatestHealthStatus { get; set; }
+
+    /// <summary>운영 콘솔이 이 장비 소속 지점으로 바로 진단/원격조치 요청을 만들 수 있도록 요약에도 포함.</summary>
+    public Guid SiteId { get; set; }
 }
 
 public sealed class DeviceDetailResponse : DeviceSummaryResponse
 {
     public Guid TenantId { get; set; }
-    public Guid SiteId { get; set; }
     public DateTime RegisteredAtUtc { get; set; }
     public DateTime? RevokedAtUtc { get; set; }
     public List<string>? LatestErrorCodes { get; set; }
@@ -119,6 +121,38 @@ public sealed class UpdateEntitlementRequest
     public string? Source { get; set; }
     public DateTime? StartsAtUtc { get; set; }
     public DateTime? EndsAtUtc { get; set; }
+}
+
+/// <summary>가입병원 목록 화면(카드/표)용 요약 항목.</summary>
+public sealed class TenantListItemResponse
+{
+    public Guid Id { get; set; }
+    public required string Name { get; set; }
+    public required string Status { get; set; }
+    public int SiteCount { get; set; }
+    public int DeviceCount { get; set; }
+    public string? ActivePlanCode { get; set; }
+    public DateTime CreatedAtUtc { get; set; }
+}
+
+/// <summary>운영 콘솔 대시보드 첫 화면 요약. 가입병원/병원 서버 수와 미확인 알림 건수만 담는다.</summary>
+public sealed class DashboardSummaryResponse
+{
+    public int TenantCount { get; set; }
+    public int ActiveDeviceCount { get; set; }
+    public int RevokedDeviceCount { get; set; }
+
+    /// <summary>최근 24시간 heartbeat가 없는 활성 병원 서버 수 — "연락 끊김" 후보.</summary>
+    public int StaleDeviceCount { get; set; }
+
+    public int UnacknowledgedUsageAlertCount { get; set; }
+    public int UnacknowledgedUpdateAlertCount { get; set; }
+    public int UnacknowledgedSupportAlertCount { get; set; }
+
+    public int PendingDiagnosticApprovalCount { get; set; }
+    public int PendingRemoteActionApprovalCount { get; set; }
+
+    public DateTime ServerTimeUtc { get; set; } = DateTime.UtcNow;
 }
 
 public sealed class AuditLogResponse

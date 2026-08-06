@@ -187,6 +187,12 @@ app.UseSwagger();
 app.UseSwaggerUI();
 
 app.UseHttpsRedirection();
+
+// 4단계에서 추가한 운영 콘솔 정적 UI(wwwroot/admin/*.html/js/css). 인증은 화면 안의 API key
+// 입력 → 이후 모든 fetch에 헤더로 첨부하는 방식이라, 정적 파일 자체는 보호할 필요가 없다
+// (실제 데이터 접근은 어차피 Admin API key 없이는 전부 401).
+app.UseStaticFiles();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
