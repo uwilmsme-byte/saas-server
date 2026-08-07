@@ -13,6 +13,9 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
+      # 저장되는 모든 시각 컬럼은 UTC(DateTime.UtcNow)로 기록된다 — TZ는 오직 컨테이너 로그/
+      # pg_dump 타임스탬프 표시, 크론 스케줄 등 "사람이 보는" 시각 표기에만 영향을 준다.
+      TZ: ${SERVER_TIMEZONE:-Asia/Seoul}
       POSTGRES_USER: ${POSTGRES_USER:-hubone}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hubone_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-hubone_control_plane}
@@ -35,6 +38,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      TZ: ${SERVER_TIMEZONE:-Asia/Seoul}
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ConnectionStrings__ControlPlaneDb: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-hubone_control_plane};Username=${POSTGRES_USER:-hubone};Password=${POSTGRES_PASSWORD:-hubone_dev_password}"
       ControlPlane__HeartbeatIntervalSeconds: ${CONTROLPLANE_HEARTBEAT_INTERVAL_SECONDS:-1200}

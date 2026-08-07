@@ -203,6 +203,96 @@ manifest 서명 키 두 쌍을 그 자리에서 생성해 `deploy/.env`에 정�
 설치가 끝나면 `deploy/backup-db.sh`를 `crontab`에 등록하는 것을 권장한다(스크립트가 crontab을 직접
 건드리지는 않는다 — 설치 스크립트 마지막 출력에 등록할 줄이 그대로 나온다).
 
+## 서버 시간대
+
+`install.sh`가 호스트 시간대를 기본 **`Asia/Seoul`(KST)** 로 설정하고(`timedatectl set-timezone`,
+이미 맞으면 건너뜀), `docker-compose.yml`의 두 컨테이너에도 같은 값을 `TZ` 환경변수로 전달한다
+(`deploy/.env`의 `SERVER_TIMEZONE`, 기본값 `Asia/Seoul`). 다른 시간대가 필요하면
+`./deploy/install.sh --timezone Asia/Tokyo`처럼 지정한다.
+
+**단, DB에 실제로 저장되는 모든 시각 컬럼(`CreatedAtUtc`, `RequestedAtUtc` 등 전부)은 서버 시간대와
+무관하게 항상 UTC다** — 애플리케이션 코드 전체가 `DateTime.UtcNow`만 쓴다는 것을 grep으로 확인했다
+(`DateTime.Now`/`DateTime.Today` 사용처는 0건). 이건 의도된 설계다 — 여러 시간대의 병원이 붙을 수
+있는 SaaS 구조에서 저장 시각이 서버 로케일에 따라 흔들리면 안 되기 때문이다. `SERVER_TIMEZONE`/`TZ`는
+오직 **사람이 보는** 값(컨테이너 로그 타임스탬프, `pg_dump` 실행 시각, crontab 스케줄 해석)에만
+영향을 준다. 운영 콘솔/Swagger 응답의 시각 필드는 모두 UTC로 내려오므로, 화면에 KST로 표시하고
+싶다면 그건 클라이언트(브라우저) 쪽에서 변환해야 한다 — 지금 Admin UI(`js/util.js`의 `fmtDate`)는
+아직 UTC 그대로 표시한다(다음 단계 후보).
+
+## 백업 및 재해복구
+
+로컬 백업(`deploy/backup-db.sh`)과 NAS 오프사이트 반출(`deploy/backup-offsite.sh`) 두 스크립트로
+구성된다. 서버 자체가 죽어도 데이터가 남아있으려면 **둘 다** 필요하다 — 로컬 백업만으로는 서버
+장애/도난/화재에 무력하다.
+
+### 백업 대상
+
+| 데이터 | 백업 여부 | 방법 |
+|---|---|---|
+| PostgreSQL (tenant/device/usage/audit/entitlement/진단요청 메타데이터 등) | ✅ | `pg_dump` → `db.sql.gz` |
+| `artifacts` 볼륨 (release 아티팩트 + 4단계 진단 번들) | ✅ | 임시 alpine 컨테이너로 볼륨 마운트 후 tar (호스트 마운트 경로를 몰라도 됨) |
+| `deploy/.env` (서명 키 2쌍, admin key, DB 비밀번호) | ✅ (조건부) | `BACKUP_ENV_PASSPHRASE_FILE`이 설정된 경우에만 `openssl enc -aes-256-cbc -pbkdf2`로 암호화해서 포함. **평문으로는 절대 백업하지 않는다** |
+
+`deploy/.env`를 백업 대상에서 빼면 안 되는 이유: 서명 키(entitlement/update manifest)가 유실되면
+이미 배포된 모든 병원 서버의 entitlement 캐시 검증과 release manifest 서명이 전부 깨져서, 사실상
+이 백업만으로는 재해복구가 불가능해진다.
+
+### 설정
+
+`deploy/.env`에 추가:
+```bash
+# .env 자체를 암호화해서 백업에 포함하려면 (강력 권장) — 패스프레이즈는 리포지토리 밖 파일에 둔다
+sudo sh -c 'openssl rand -base64 48 > /etc/hubone-backup-passphrase && chmod 600 /etc/hubone-backup-passphrase'
+```
+```
+BACKUP_ENV_PASSPHRASE_FILE=/etc/hubone-backup-passphrase
+
+# NAS 반출 (rsync-over-ssh) — NAS 쪽에 이 서버 전용 계정/디렉터리를 미리 만들어두고,
+# 이 서버에서 NAS로만 쓸 수 있는 전용 SSH 키를 새로 발급해 등록한다(다른 용도 키 재사용 금지).
+BACKUP_NAS_SSH_TARGET=hubone-backup@nas.local:/volume1/backups/hubone-control-plane
+BACKUP_NAS_SSH_KEY=/home/uwilmsme/.ssh/hubone-backup-nas
+BACKUP_NAS_SSH_PORT=22
+```
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/hubone-backup-nas -N "" -C "hubone-control-plane-backup"
+ssh-copy-id -i ~/.ssh/hubone-backup-nas.pub -p 22 hubone-backup@nas.local
+```
+
+### crontab 등록
+
+```bash
+crontab -e
+# 새벽 3시 로컬 백업, 3시 30분 NAS 반출 (SERVER_TIMEZONE 기준 — 기본 KST)
+0 3 * * *  /path/to/hubone-control-plane/deploy/backup-db.sh       >> /var/log/hubone-cp-backup.log 2>&1
+30 3 * * * /path/to/hubone-control-plane/deploy/backup-offsite.sh  >> /var/log/hubone-cp-backup-offsite.log 2>&1
+```
+
+`backup-offsite.sh`는 기본적으로 `--delete` 없이 rsync한다 — 로컬에서 보존기간(`BACKUP_RETENTION_DAYS`,
+기본 14일)이 지나 지운 백업이 NAS에서도 같이 삭제되지는 않는다. 로컬-NAS를 완전히 동일하게 유지하고
+싶다면 `--mirror`를 명시적으로 줘야 한다(로컬 실수가 NAS 백업까지 지울 수 있음을 이해한 뒤 사용).
+
+### 복구 절차 (아직 실제로 리허설하지 않았다 — 운영 전 반드시 1회 실행해볼 것)
+
+```bash
+# 1) DB 복구
+gunzip -c db.sql.gz | docker exec -i <postgres_container> psql -U hubone -d hubone_control_plane
+
+# 2) artifacts 볼륨 복구 (새 볼륨에 풀어넣기)
+docker run --rm -v hubone-control-plane_hubone_control_plane_artifacts:/data \
+  -v $(pwd):/backup alpine tar xzf /backup/artifacts.tar.gz -C /data
+
+# 3) .env 복구
+openssl enc -d -aes-256-cbc -pbkdf2 -in env.enc -out deploy/.env -pass file:/etc/hubone-backup-passphrase
+
+# 4) 기동
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d
+```
+
+**이번 구현에서 하지 않은 것**: 복구 절차 자동화 스크립트, 실제 복구 리허설(운영 배포 전 최소 1회
+직접 해보는 것을 강력 권장 — 백업이 있다는 것과 복구가 된다는 것은 별개다), NAS 자체의 스냅샷/보존
+정책(그건 NAS 쪽에서 별도 설정), 애플리케이션 시각 필드를 서버 시간대로 변환해 보여주는 UI.
+
 ## Migration 적용 방법
 
 ```bash

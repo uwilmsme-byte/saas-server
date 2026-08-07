@@ -9,9 +9,14 @@
 #                                                          # + nginx reverse proxy + Let's Encrypt TLS
 #   ./deploy/install.sh --configure-ufw --domain ... --email ...
 #                                                          # + ufw 방화벽도 함께 설정 (OpenSSH+80/443만 허용)
+#   ./deploy/install.sh --timezone Asia/Tokyo             # 기본은 Asia/Seoul(한국시간)
 #
 # 이 스크립트는 리포지토리 루트(deploy/의 부모 디렉터리)를 기준으로 동작한다 —
 # 실행 위치가 아니라 스크립트 자신의 경로로 리포지토리를 찾는다.
+#
+# 참고: DB에 저장되는 모든 시각(CreatedAtUtc 등)은 서버 시간대와 무관하게 항상 UTC로 기록된다
+# (애플리케이션 코드가 DateTime.UtcNow만 사용 — grep으로 확인됨). 여기서 맞추는 시간대는
+# 크론 스케줄/로그 타임스탬프처럼 "사람이 보는" 시각에만 영향을 준다.
 
 set -euo pipefail
 
@@ -24,6 +29,7 @@ DOMAIN=""
 CERTBOT_EMAIL=""
 CONFIGURE_UFW=0
 SKIP_APT_UPGRADE=0
+TIMEZONE="Asia/Seoul"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -31,8 +37,9 @@ while [[ $# -gt 0 ]]; do
     --email) CERTBOT_EMAIL="$2"; shift 2 ;;
     --configure-ufw) CONFIGURE_UFW=1; shift ;;
     --skip-apt-upgrade) SKIP_APT_UPGRADE=1; shift ;;
+    --timezone) TIMEZONE="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,17p' "${BASH_SOURCE[0]}"
+      sed -n '2,20p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *) echo "[ERROR] Unknown option: $1" >&2; exit 1 ;;
@@ -46,16 +53,27 @@ if [[ $EUID -eq 0 ]]; then
   warn "root로 실행 중입니다. sudo 권한이 있는 일반 계정으로 실행하는 것을 권장합니다."
 fi
 
-# ── 1) 시스템 업데이트 + 기본 도구 ──
-log "1/9 시스템 패키지 업데이트"
+# ── 1) 시스템 시간대 ──
+log "1/10 시스템 시간대 확인/설정 (${TIMEZONE})"
+CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo unknown)"
+if [[ "$CURRENT_TZ" == "$TIMEZONE" ]]; then
+  log "이미 ${TIMEZONE}로 설정되어 있습니다."
+else
+  log "현재 ${CURRENT_TZ} → ${TIMEZONE}로 변경합니다."
+  sudo timedatectl set-timezone "$TIMEZONE"
+fi
+timedatectl status 2>/dev/null | grep -E "Time zone|Local time" || true
+
+# ── 2) 시스템 업데이트 + 기본 도구 ──
+log "2/10 시스템 패키지 업데이트"
 sudo apt-get update -y
 if [[ $SKIP_APT_UPGRADE -eq 0 ]]; then
   sudo apt-get upgrade -y
 fi
-sudo apt-get install -y git curl ca-certificates openssl
+sudo apt-get install -y git curl ca-certificates openssl rsync
 
-# ── 2) Docker 설치 ──
-log "2/9 Docker 확인/설치"
+# ── 3) Docker 설치 ──
+log "3/10 Docker 확인/설치"
 if ! command -v docker &>/dev/null; then
   curl -fsSL https://get.docker.com | sudo sh
   sudo usermod -aG docker "$USER"
@@ -67,24 +85,22 @@ else
   DOCKER_CMD="docker"
 fi
 
-# ── 3) (선택) 방화벽 ──
+# ── 4) (선택) 방화벽 ──
 if [[ $CONFIGURE_UFW -eq 1 ]]; then
-  log "3/9 ufw 방화벽 설정 (OpenSSH + 80/443만 허용)"
+  log "4/10 ufw 방화벽 설정 (OpenSSH + 80/443만 허용)"
   sudo apt-get install -y ufw
   sudo ufw allow OpenSSH
   sudo ufw allow 80/tcp
   sudo ufw allow 443/tcp
   sudo ufw --force enable
 else
-  log "3/9 ufw 설정 건너뜀 (--configure-ufw로 활성화 가능)"
+  log "4/10 ufw 설정 건너뜀 (--configure-ufw로 활성화 가능)"
 fi
 
-# ── 4) .env 준비 ──
-log "4/9 deploy/.env 준비"
-ENV_WAS_JUST_CREATED=0
+# ── 5) .env 준비 ──
+log "5/10 deploy/.env 준비"
 if [[ ! -f "$ENV_FILE" ]]; then
   cp "$ENV_EXAMPLE" "$ENV_FILE"
-  ENV_WAS_JUST_CREATED=1
   log "deploy/.env를 .env.example에서 새로 만들었습니다."
 else
   log "deploy/.env가 이미 있습니다 — 기존 값을 존중하고, 아직 개발용 예시값으로 남아있는 항목만 교체합니다."
@@ -105,8 +121,10 @@ replace_if_still_placeholder() {
   fi
 }
 
-# ── 5) .NET SDK 확인/설치 (keygen 1회 실행용 — 이후 dotnet ef 등에도 재사용 가능) ──
-log "5/9 .NET SDK 확인/설치 (Ed25519 서명 키 생성용)"
+replace_if_still_placeholder SERVER_TIMEZONE "Asia/Seoul" "$TIMEZONE"
+
+# ── 6) .NET SDK 확인/설치 (keygen 1회 실행용 — 이후 dotnet ef 등에도 재사용 가능) ──
+log "6/10 .NET SDK 확인/설치 (Ed25519 서명 키 생성용)"
 export PATH="$PATH:$HOME/.dotnet:$HOME/.dotnet/tools"
 if ! command -v dotnet &>/dev/null; then
   curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 8.0 --install-dir "$HOME/.dotnet"
@@ -117,8 +135,8 @@ else
   log ".NET SDK가 이미 있습니다: $(dotnet --version)"
 fi
 
-# ── 6) 서명 키 / 관리자 API key / DB 비밀번호 생성 ──
-log "6/9 운영용 비밀값 생성 (이미 실서비스 값으로 바뀐 항목은 건드리지 않습니다)"
+# ── 7) 서명 키 / 관리자 API key / DB 비밀번호 생성 ──
+log "7/10 운영용 비밀값 생성 (이미 실서비스 값으로 바뀐 항목은 건드리지 않습니다)"
 KEYGEN_OUTPUT="$(cd "$REPO_DIR" && dotnet run --project src/Hubone.ReleaseTool -- keygen)"
 SIGN_SEED="$(grep '^CONTROLPLANE_SIGNING_KEY_SEED_BASE64=' <<<"$KEYGEN_OUTPUT" | cut -d= -f2-)"
 SIGN_PUB="$(grep '^CONTROLPLANE_SIGNING_PUBLIC_KEY_BASE64=' <<<"$KEYGEN_OUTPUT" | cut -d= -f2-)"
@@ -135,8 +153,8 @@ replace_if_still_placeholder POSTGRES_PASSWORD "hubone_dev_password" "$(openssl 
 warn "위에서 SEED 값이 생성된 키는 이 기기 밖으로 절대 유출되면 안 됩니다 — deploy/.env는 git에 커밋되지 않습니다(확인됨: .gitignore)."
 warn "Local Agent 설정에는 SEED가 아니라 PUBLIC KEY만 배포하세요 (README '운영 배포 시 반드시 변경해야 할 값' 절 참고)."
 
-# ── 7) 기동 ──
-log "7/9 docker compose 빌드 + 기동"
+# ── 8) 기동 ──
+log "8/10 docker compose 빌드 + 기동"
 cd "$REPO_DIR"
 $DOCKER_CMD compose --env-file deploy/.env -f "$COMPOSE_FILE" up -d --build
 
@@ -152,9 +170,9 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-# ── 8) (선택) nginx + TLS ──
+# ── 9) (선택) nginx + TLS ──
 if [[ -n "$DOMAIN" ]]; then
-  log "8/9 nginx 리버스 프록시 + Let's Encrypt TLS 설정 (도메인: $DOMAIN)"
+  log "9/10 nginx 리버스 프록시 + Let's Encrypt TLS 설정 (도메인: $DOMAIN)"
   sudo apt-get install -y nginx certbot python3-certbot-nginx
   sed "s/__DOMAIN__/$DOMAIN/g" "$REPO_DIR/deploy/nginx/hubone-control-plane.conf.template" \
     | sudo tee "/etc/nginx/sites-available/hubone-control-plane" > /dev/null
@@ -171,12 +189,12 @@ if [[ -n "$DOMAIN" ]]; then
   fi
   sudo certbot "${CERTBOT_ARGS[@]}"
 else
-  log "8/9 nginx/TLS 설정 건너뜀 (--domain <도메인> --email <이메일>로 활성화 가능)"
+  log "9/10 nginx/TLS 설정 건너뜀 (--domain <도메인> --email <이메일>로 활성화 가능)"
   warn "지금 상태로는 API가 평문 HTTP(8080)로만 노출됩니다 — 운영에는 반드시 TLS 리버스 프록시가 필요합니다."
 fi
 
-# ── 9) 요약 ──
-log "9/9 설치 완료"
+# ── 10) 요약 ──
+log "10/10 설치 완료"
 API_PORT_VALUE="$(grep -E '^API_PORT=' "$ENV_FILE" | cut -d= -f2 || echo 8080)"
 echo "-----------------------------------------------------------------"
 if [[ -n "$DOMAIN" ]]; then
@@ -189,7 +207,12 @@ else
   echo "  Health:      http://localhost:${API_PORT_VALUE}/health"
 fi
 echo "  Admin API key(deploy/.env의 CONTROLPLANE_ADMIN_API_KEY)로 운영 콘솔에 로그인하세요."
+echo "  서버 시간대: ${TIMEZONE} (DB 저장 시각은 항상 UTC — 화면/로그 표시만 이 시간대를 따른다)"
 echo ""
-echo "  DB 백업은 자동으로 설정되지 않았습니다. 아래를 crontab -e에 추가하는 것을 권장합니다:"
+echo "  로컬 백업(DB+아티팩트)은 자동으로 설정되지 않았습니다. crontab -e에 추가를 권장합니다:"
 echo "    0 3 * * * $REPO_DIR/deploy/backup-db.sh >> /var/log/hubone-cp-backup.log 2>&1"
+echo ""
+echo "  NAS/오프사이트 반출까지 원하면 deploy/.env에 BACKUP_NAS_SSH_TARGET 등을 설정한 뒤:"
+echo "    30 3 * * * $REPO_DIR/deploy/backup-offsite.sh >> /var/log/hubone-cp-backup-offsite.log 2>&1"
+echo "  (자세한 내용은 README '백업 및 재해복구' 절 참고)"
 echo "-----------------------------------------------------------------"
