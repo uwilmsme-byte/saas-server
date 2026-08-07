@@ -11,9 +11,11 @@ dist/
 build/
 
 # Env / secrets
+# .env.* 처럼 넓은 와일드카드는 쓰지 않는다 — hubone-control-plane/deploy/.env.example처럼
+# 커밋되어야 할 템플릿 파일까지 리포지토리 전역에서 조용히 가려버린 적이 있었다(재발 방지 기록).
 .env
-.env.*
 config/.env
+*.env.local
 
 # Logs
 *.log
