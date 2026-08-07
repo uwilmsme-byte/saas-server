@@ -4,6 +4,7 @@ using Hubone.ControlPlane.Infrastructure.Options;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.ControlPlane.Infrastructure.Seed;
 using Hubone.ControlPlane.Infrastructure.Services;
+using Hubone.ControlPlane.Infrastructure.Services.Billing;
 using Hubone.ControlPlane.Infrastructure.Services.Updates;
 using Hubone.ControlPlane.Infrastructure.Services.Usage;
 using Hubone.ControlPlane.Infrastructure.Services.Support;
@@ -94,12 +95,21 @@ builder.Services.AddScoped<ISupportAlertService, SupportAlertService>();
 builder.Services.AddScoped<IDiagnosticRequestService, DiagnosticRequestService>();
 builder.Services.AddScoped<IRemoteActionService, RemoteActionService>();
 builder.Services.AddScoped<IBundleCleanupService, BundleCleanupService>();
+// --- 5단계: 구독·과금·청구 ---
+builder.Services.AddScoped<IContractService, ContractService>();
+builder.Services.AddScoped<IBillingCalculationService, BillingCalculationService>();
+builder.Services.AddScoped<IInvoiceLifecycleService, InvoiceLifecycleService>();
+builder.Services.AddScoped<IBillingAlertService, BillingAlertService>();
+builder.Services.AddScoped<IPaymentProvider, ManualPaymentProvider>();
+// ITaxInvoiceProvider는 구현체를 등록하지 않는다 — 향후 전자세금계산서 연동을 위한 확장 지점만 남겨둔다.
+
 if (!isTesting)
 {
     builder.Services.AddHostedService<BundleCleanupWorker>();
     // 운영 대시보드 숫자(가입병원/병원 서버/미확인 알림/승인 대기)를 Prometheus gauge로도 노출한다.
     // 폴링 루프 자체는 Testing 환경에서 돌리지 않는다(다른 워커들과 같은 이유).
     builder.Services.AddHostedService<MetricsUpdaterWorker>();
+    builder.Services.AddHostedService<BillingWorker>();
 }
 // gauge 등록(정적 필드 초기화)은 위 !isTesting 게이트와 무관하게 항상 강제한다 — Testing에서도
 // /metrics에 gauge 이름 자체는 나타나야 한다(값은 0으로 남을 뿐).

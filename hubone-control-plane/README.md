@@ -1,4 +1,4 @@
-# HUBONE SaaS Control Plane — 1~3단계
+# HUBONE SaaS Control Plane — 1~5단계
 
 병원 현장 설치형 HUBONE(서버+데스크톱 앱)과 별도로 동작하는 중앙 Control Plane.
 
@@ -9,6 +9,11 @@
 - **3단계**: 서명된 릴리스 등록·점진 배포(Internal→Beta→Stable), 별도 `Hubone.Updater` 서비스에 의한
   immutable release 전환 + 자동 health check + 자동 rollback, DB backward-compatible 정책 강제,
   업데이트 이력·진행 상태의 중앙 보고
+- **4단계**: 병원 승인형 원격 진단 로그 수집, 안전한 원격 지원(허용된 조치만), redaction, 보존기간
+  관리, 접근 감사 로그
+- **5단계**: 병원별 계약·플랜·옵션 관리, 정기구독료·종량 사용료·일회성 비용의 청구 주기별 집계,
+  Draft→검토→확정→납부확인 흐름, 미납/grace 정책의 entitlement 반영(항상 운영자 확인 필요),
+  운영자/병원용 과금 API, 향후 PG·전자세금계산서 연동을 위한 adapter 구조
 
 **핵심 원칙**: 병원 현장은 인터넷/중앙 SaaS/구독 결제 상태와 무관하게 항상 동작해야 한다.
 이 리포지토리는 그 원칙을 지키기 위해 다음을 강제한다.
@@ -1168,6 +1173,148 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 
 ---
 
+## 5단계: 구독·과금·청구 관리 시스템
+
+### 핵심 설계 원칙 요약
+
+1. **정확한 금액 계산 + 운영자 수동 청구/입금 처리가 목표다.** 실제 PG 자동결제, 전자세금계산서
+   발행, 카드/계좌번호 등 결제수단 저장은 이번 단계에서 하지 않는다 — `IPaymentProvider`/
+   `ITaxInvoiceProvider` 인터페이스만 정의하고, `ManualPaymentProvider`(운영자가 `PaymentRecord`를
+   기록하면 합계 비교로 Paid/PartiallyPaid를 판정)만 구현한다.
+2. **새 가격표 엔티티를 만들지 않았다.** 2단계의 `RateCard`/`RateCardItem`이 이미 버전형 가격표
+   구조(Version/Status/EffectiveFrom-ToUtc)였으므로, `RateCardItem`에 `ProductCode`/`VatRate`/
+   `BillingUnit`/`IncludedQuantity`/`OverageUnitPriceExcludingVat`를 추가해 실제 청구 계산의
+   유일한 가격 소스로 확장했다(예전엔 "추정 비용 표시"용이었다).
+3. **미납/grace로 인한 구독 기능 제한은 절대 자동으로 일어나지 않는다.** `BillingWorker`는 grace
+   임박/도달을 `BillingAlert`로만 통지하고, 실제 `FeatureEntitlement` 제한은 운영자가
+   `POST /api/admin/contracts/{id}/restrict-subscription-features`를 직접 호출해야만 반영된다.
+   `core.local_operations`는 이 경로로도 절대 비활성화할 수 없다.
+4. **Issued된 Invoice는 절대 직접 수정하지 않는다.** 금액이 바뀌어야 하면 `BillingAdjustment`
+   (credit/debit/waiver)만 추가한다 — `InvoiceLineItem`을 쓰는 코드 경로는
+   `BillingCalculationService.CalculateDraftInvoiceAsync` 하나뿐이고, 이 메서드는 `BillingPeriod.Status`가
+   `Open`/`Draft`가 아니면 즉시 차단한다.
+5. **UsageEvent가 종량 청구의 유일한 source of truth다.** `Status == Accepted`이고 청구 주기
+   `[PeriodStartUtc, PeriodEndUtc)` 안에 있는 이벤트만 합산한다 — 달력월 버킷인
+   `UsageMonthlySummary`(2단계)는 계약의 anchor day/분기/연 주기와 어긋날 수 있어 재사용하지 않고
+   `UsageEvent` 원장에서 직접 재집계한다.
+
+### 신규 엔티티 (`Domain.Billing` 네임스페이스)
+
+| 엔티티 | 역할 |
+|---|---|
+| `ProductCatalogItem` | 판매 가능 상품(OneTime/Recurring/Metered) 카탈로그. `ServiceCode`로 `UsageServiceCatalog`와 느슨하게 연결 |
+| `CustomerContract` | 병원별 계약. Activate 시 `Subscription` row를 새로 만들어 1단계 entitlement 파이프라인에 그대로 올라탄다 |
+| `ContractLineItem` | 계약에 포함된 상품 한 줄. 단가/포함량 override, 할인(FixedAmount/Percentage)이 여기서 이뤄진다 |
+| `BillingPeriod` | 계약의 한 청구 주기. `(CustomerContractId, PeriodStartUtc)` unique index가 "동일 계약·동일 기간 Invoice 중복 생성 금지"의 최종 DB 방어선 |
+| `Invoice` / `InvoiceLineItem` | 내부 청구서 — 전자세금계산서가 아니다. LineItem은 Issued 이후 불변 |
+| `PaymentRecord` | 운영자가 기록하는 입금 확인. 카드/계좌번호는 저장하지 않는다 |
+| `BillingAdjustment` | 수동 조정(credit/debit/waiver/refund-pending). 사유코드+설명+승인자+영향 전후 금액이 AuditLog에 함께 남는다 |
+| `BillingAlert` | grace 임박/도달, invoice overdue 등의 운영자용 알림(UsageAlert/SupportAlert와 동일 패턴) |
+
+### Invoice 상태 전이
+
+```
+(BillingWorker 자동 또는 POST /billing-periods/generate)
+  → Draft ──(재계산은 Draft/ReadyForReview에서만)──┐
+      │                                            │
+      ├─ POST .../submit-for-review → ReadyForReview
+      │                                            │
+      └─(둘 다)── POST .../issue → Issued ──(자동, DueDate 경과)──▶ Overdue
+                      │                                              │
+                      ├─ POST .../payments (부분) → PartiallyPaid ───┤
+                      ├─ POST .../payments (전액) → Paid             │
+                      ├─ POST .../adjustments (Waiver→잔액0) → WrittenOff
+                      └─ POST .../void (Paid 제외 전부 가능) → Voided
+                            (같은 BillingPeriod가 Draft로 재오픈되어 재발행 가능)
+```
+
+### 구독/청구 상태 → entitlement 반영 정책
+
+| 상태 | 핵심 로컬 기능 | 구독 기능 | 종량 외부 기능 |
+|---|---|---|---|
+| Active + 정상 납부 | 활성 | 활성 | 한도 내 활성 |
+| Overdue(Grace 기간 중) | 활성 | 유지(자동 제한 없음) | `TenantUsagePolicy`로 운영자가 개별 제한 가능 |
+| Grace 종료 | 활성 | **운영자가 restrict 호출해야만** 비활성 | 운영자가 개별 제한 가능 |
+| 계약 종료/취소 | 활성 | 즉시 종료(Subscription.EndsAtUtc 갱신 허용) | 종료 |
+| SaaS 장애 | 활성 | 마지막 캐시 entitlement 유지(1단계 오프라인 캐시 그대로 재사용, 5단계가 이를 변경하지 않음) | 로컬 emergency allowance(2단계 정책 그대로) |
+
+### 운영자 API (`AdminApiKey` 인증)
+
+```
+POST/GET/PUT      /api/admin/products
+POST/GET/PUT      /api/admin/rate-cards, /activate, /retire      (2단계에서 확장 — ProductCode 항목 지원)
+POST/GET/PUT      /api/admin/tenants/{tenantId}/contracts, /api/admin/contracts/{id}
+POST              /api/admin/contracts/{id}/activate|end|cancel
+POST              /api/admin/contracts/{id}/restrict-subscription-features|restore-subscription-features
+POST              /api/admin/billing-periods/generate   (contractId 생략 시 전체 Active 계약 대상)
+GET               /api/admin/billing-periods
+POST              /api/admin/invoices/{id}/recalculate|submit-for-review|issue|void
+GET               /api/admin/invoices, /api/admin/invoices/{id}
+POST              /api/admin/invoices/{id}/payments, /api/admin/invoices/{id}/adjustments (또는 /api/admin/adjustments?tenantId=)
+GET               /api/admin/receivables
+GET               /api/admin/billing/summary, /revenue-by-product, /usage-cost-summary
+```
+
+### 병원용 API (`TenantPortalApiKey` 인증 — Tenant 자기 범위만)
+
+```
+GET /api/portal/subscription        # 현재 플랜, 다음 청구일, 구독기능 제한 예정 여부/grace 종료일
+GET /api/portal/invoices            # 발행된(Draft/ReadyForReview 제외) Invoice 목록
+GET /api/portal/invoices/{id}
+GET /api/portal/estimated-next-bill # 저장하지 않는 미리보기 — IsFinal=false 항상 포함
+```
+
+`PortalSubscriptionResponse`/`PortalInvoiceDetailResponse` 등은 `RateCardId`, `NotesInternal`,
+`SourceReferenceId`, `RateCardVersion`, `ApprovedByAdminId` 등 운영자 내부 필드를 절대 포함하지
+않는다(`PortalBillingApiTests`가 응답 JSON에 이 키들이 없는지 직접 검증한다).
+
+### 서울프라임치과 shadow billing 검증 절차
+
+1. `SeedData.EnsureSeedAsync`가 데모 Tenant에 `Plan{PlanCode="beta"}`(1단계부터 있던 gap 해소),
+   `ProductCatalogItem` 11개(기존 usage 서비스 9개 + 기본구독 + 초기설치비), `RateCardItem`에
+   신규 필드를 채운 뒤, `CustomerContract`(Active, Monthly)를 베타 100% 할인 override 라인과 함께
+   시딩한다 — **Invoice는 시딩하지 않는다**, `BillingWorker` 최초 tick 또는 수동 트리거로 자연 생성되게 둔다.
+2. 실제 운영 흐름 그대로 확인:
+   ```bash
+   curl -sX POST http://localhost:8080/api/admin/billing-periods/generate \
+     -H "X-Hubone-Admin-Api-Key: $ADMIN_API_KEY"
+   curl -s http://localhost:8080/api/admin/invoices -H "X-Hubone-Admin-Api-Key: $ADMIN_API_KEY"
+   ```
+3. Draft invoice의 라인 금액을 검토하고(구독료 할인 override로 0원인지, 종량료가 정확한지),
+   `recalculate`를 여러 번 반복 호출해도 결과가 안정적인지 확인한다.
+4. **금액과 정책이 충분히 검증되기 전에는 `issue`를 호출하지 않는다** — Draft 상태에서는 병원에도
+   노출되지 않는다(`PortalBillingController.ListInvoices`가 Draft/ReadyForReview는 걸러낸다).
+
+### 완료 기준 테스트 매핑 — 5단계
+
+| # | 요구사항 | 테스트 |
+|---|---|---|
+| 1 | 동일 계약·동일 기간 Invoice 중복 생성 금지 | `ContractOnboardingTests.GeneratePeriods_CalledTwice_DoesNotDuplicatePeriodsOrInvoices` + `AdminBillingApiTests.GeneratePeriods_TwiceInARow_ProducesNoDuplicateInvoices` |
+| 2 | 정기구독/일회성/종량 line item이 각각 정확히 생성 | `BillingCalculationEngineTests.CalculateRecurringLine_*` / `..._OneTimeLine` / `..._MeteredLine_*` + `BillingCalculationServiceTests.Calculate_CreatesSubscriptionAndOneTimeLines` |
+| 3 | included quantity 이내는 초과료 0원 | `BillingCalculationEngineTests.CalculateMeteredLine_WithinIncluded_ReturnsZeroOverage` |
+| 4 | 초과분만 overage 단가로 계산 | `BillingCalculationEngineTests.CalculateMeteredLine_ExceedsIncluded_ChargesOnlyOverage` / `..._UsesOverageUnitPrice_*` |
+| 5 | 실패/취소/중복/기간 밖 UsageEvent는 청구되지 않음 | `BillingCalculationServiceTests.Calculate_OnlyCountsAcceptedUsageEvents_WithinPeriod` |
+| 6 | RateCard 버전이 바뀌어도 Issued invoice 금액 불변 | `BillingCalculationServiceTests.Issue_ThenChangeRateCardPrice_InvoiceAmountUnchanged` |
+| 7 | Draft만 재계산 가능 | `BillingCalculationServiceTests.Recalculate_OnFinalizedPeriod_Throws` / `InvoiceLifecycleTests.SubmitForReview_OnAlreadyIssuedInvoice_Throws` |
+| 8 | Issued 금액은 직접수정 불가, adjustment만 | `InvoiceLifecycleTests.Issue_ThenAddCreditAdjustment_LineItemsUnchanged_OutstandingReduced` |
+| 9 | manual adjustment/void는 AuditLog 기록 | `BillingAdjustmentAuditTests.AddAdjustment_WritesAuditLog` / `..Void_WritesAuditLog` |
+| 10 | 부분납부/완납/미납 상태가 정확히 계산 | `InvoiceLifecycleTests.RecordPayment_Partial_SetsPartiallyPaid` / `..._FullAmount_SetsPaid` / `NoPayment_RemainsIssued_*` |
+| 11 | grace 종료가 구독기능만 제한, core.local_operations엔 영향 없음 | `BillingEntitlementLinkageTests.RestrictSubscriptionFeatures_DisablesNonCoreFeatures_CoreStaysTrue` |
+| 12 | SaaS 장애 중에도 로컬 HUBONE/PBX/예약 기능은 계속 동작 | 코드 테스트 대상 아님 — 1단계 오프라인 entitlement 캐시(`EntitlementCacheStoreTests`)를 5단계가 변경하지 않는다는 사실로 보증 |
+| 13 | Tenant A는 Tenant B의 계약/Invoice/청구 정보를 조회할 수 없음 | `BillingTenantIsolationTests` (portal 404, portal 목록, admin 필터 3건) |
+| 14 | Portal API가 내부 할인율/원가/관리자 메모를 비노출 | `PortalBillingApiTests.GetInvoice_ResponseDoesNotContainInternalFields` / `GetSubscription_ResponseDoesNotContainInternalFields` |
+| 15 | 모든 금액 계산이 decimal 기반, 반올림 규칙 일관 | `BillingCalculationEngineTests.RoundingPolicy_AppliesConsistently_ForAllRules` + `RoundingPolicy_UnknownRule_DefaultsToRoundUp` |
+| 16 | 월경계/timezone 차이로 사용량이 중복·누락 청구되지 않음 | `BillingWorkerPeriodGenerationTests` (anchor=31 짧은 달 보정, quarterly, 계약 중도종료) |
+| 17 | 계약 중도시작/종료 시 일할계산 정책이 적용됨 | `BillingCalculationEngineTests.CalculateRecurringLine_ProrationEnabled_ChargesPartialMonth` / `..._ProrationDisabled_*` |
+| 18 | beta 무료/할인 override가 정확히 반영됨 | `BillingCalculationServiceTests.Calculate_FullPercentageDiscountOverride_ZerosOutNetAmount` |
+
+`RateCardItem.UnitPrice → UnitPriceExcludingVat` 개명은 `MigrationSafetyTests`가 금지하는
+`RenameColumn`을 피하려고 expand 방식으로 처리했다 — 예전 `UnitPrice` 컬럼은 shadow property로
+DB에 남아있지만(값 보존, 코드에서는 더 이상 참조하지 않음), 실제 제거는 별도의 수동 승인된
+contract 마이그레이션에서 처리한다(3단계 "파괴적 DB migration의 expand/contract" 정책과 동일 원칙).
+
+---
+
 ## 운영 배포 시 반드시 변경해야 할 값
 
 `deploy/.env.example`과 `appsettings.Development.json`에 들어있는 값은 **전부 로컬 개발 전용**이다.
@@ -1288,8 +1435,10 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 
 - **Windows 클라이언트 자동 업데이트** — 이번 3단계는 Ubuntu 현장 서버(`hubone.service`)만 다룬다.
   `SoftwareRelease.Product`를 문자열로 두고 `DeviceType: WindowsClient`를 이미 열어둔 것이 연결점이다.
-- **결제/청구 연동** — PG 결제, 자동 청구, 세금계산서, 실제 결제 처리는 2단계와 마찬가지로 범위 밖이다.
-  `RateCard`(2단계)의 "추정 비용" 표시만 존재하고 실제 청구로 연결되지 않는다.
+- **실제 PG 자동결제 / 전자세금계산서 발행** — 5단계에서 계약·청구서 생성/발행/입금 기록·수동 조정까지는
+  구현했지만(`IPaymentProvider`/`ITaxInvoiceProvider` adapter 인터페이스만 정의), 실제 카드/계좌이체
+  자동 수금과 전자세금계산서 발행은 여전히 범위 밖이다. 지금은 운영자가 입금을 확인하고
+  `PaymentRecord`를 수동으로 남긴다.
 - **고객 셀프서비스 설치 포털 — 신청 접수까지는 구현됨, 완전 자동 가입은 여전히 범위 밖.** 공개
   신청 페이지(`wwwroot/signup/`, "가입 신청 접수" 절 참고)로 병원이 스스로 신청서를 낼 수는 있지만,
   실제 Tenant/Site/enrollment token 생성은 항상 운영자 승인을 거친다 — 신원 확인/구독 계약 없이
@@ -1322,7 +1471,7 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 ```bash
 cd hubone-control-plane
 dotnet build                      # 전체 솔루션 빌드 — 0 Warning / 0 Error 확인됨
-dotnet test                       # ControlPlane.Tests(111) + LocalAgent.Tests(36) + Updater.Tests(11) = 158 통과 확인됨
+dotnet test                       # ControlPlane.Tests(172) + LocalAgent.Tests(36) + Updater.Tests(11) = 219 통과 확인됨
 ```
 
 ### 완료 기준 테스트 매핑 — 1단계

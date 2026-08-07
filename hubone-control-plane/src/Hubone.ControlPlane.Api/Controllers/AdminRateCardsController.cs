@@ -61,14 +61,28 @@ public class AdminRateCardsController : ControllerBase
         var unknownCodes = new List<string>();
         foreach (var item in request.Items)
         {
-            if (!await _db.UsageServiceCatalogs.AnyAsync(c => c.ServiceCode == item.ServiceCode, ct))
+            var hasServiceCode = !string.IsNullOrWhiteSpace(item.ServiceCode);
+            var hasProductCode = !string.IsNullOrWhiteSpace(item.ProductCode);
+            if (hasServiceCode == hasProductCode)
             {
-                unknownCodes.Add(item.ServiceCode);
+                return BadRequest(new { errorCode = "ITEM_MUST_HAVE_EXACTLY_ONE_CODE" });
+            }
+            if (hasServiceCode && !await _db.UsageServiceCatalogs.AnyAsync(c => c.ServiceCode == item.ServiceCode, ct))
+            {
+                unknownCodes.Add(item.ServiceCode!);
+            }
+            if (hasProductCode && !await _db.ProductCatalogItems.AnyAsync(c => c.ProductCode == item.ProductCode, ct))
+            {
+                unknownCodes.Add(item.ProductCode!);
             }
         }
         if (unknownCodes.Count > 0)
         {
-            return BadRequest(new { errorCode = "UNKNOWN_SERVICE_CODE", serviceCodes = unknownCodes });
+            return BadRequest(new { errorCode = "UNKNOWN_SERVICE_OR_PRODUCT_CODE", codes = unknownCodes });
+        }
+        if (!request.Items.All(i => Enum.TryParse<Domain.BillingUnit>(i.BillingUnit, out _)))
+        {
+            return BadRequest(new { errorCode = "INVALID_BILLING_UNIT" });
         }
 
         var card = new RateCard
@@ -83,10 +97,15 @@ public class AdminRateCardsController : ControllerBase
             {
                 RateCardId = card.Id,
                 ServiceCode = item.ServiceCode,
-                UnitPrice = item.UnitPrice,
+                ProductCode = item.ProductCode,
+                UnitPriceExcludingVat = item.UnitPrice,
                 Currency = string.IsNullOrWhiteSpace(item.Currency) ? "KRW" : item.Currency,
                 MinimumBillableQuantity = item.MinimumBillableQuantity,
                 RoundingRule = string.IsNullOrWhiteSpace(item.RoundingRule) ? "RoundUp" : item.RoundingRule,
+                VatRate = item.VatRate,
+                BillingUnit = Enum.Parse<Domain.BillingUnit>(item.BillingUnit),
+                IncludedQuantity = item.IncludedQuantity,
+                OverageUnitPriceExcludingVat = item.OverageUnitPrice,
             });
         }
 
@@ -162,10 +181,15 @@ public class AdminRateCardsController : ControllerBase
         {
             Id = i.Id,
             ServiceCode = i.ServiceCode,
-            UnitPrice = i.UnitPrice,
+            ProductCode = i.ProductCode,
+            UnitPrice = i.UnitPriceExcludingVat,
             Currency = i.Currency,
             MinimumBillableQuantity = i.MinimumBillableQuantity,
             RoundingRule = i.RoundingRule,
+            VatRate = i.VatRate,
+            BillingUnit = i.BillingUnit.ToString(),
+            IncludedQuantity = i.IncludedQuantity,
+            OverageUnitPrice = i.OverageUnitPriceExcludingVat,
         }).ToList(),
     };
 }

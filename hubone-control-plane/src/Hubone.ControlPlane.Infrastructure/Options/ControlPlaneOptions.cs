@@ -76,4 +76,15 @@ public sealed class ControlPlaneOptions
 
     /// <summary>승인 대기 상태가 이 시간(시)을 넘으면 ClinicApprovalPending24h 알림을 낸다.</summary>
     public int SupportApprovalPendingAlertHours { get; set; } = 24;
+
+    // --- 5단계: 구독·과금·청구 ---
+
+    /// <summary>RateCardItem에 VatRate가 없을 때 쓰는 기본 부가세율(10%).</summary>
+    public decimal DefaultVatRate { get; set; } = 0.10m;
+
+    /// <summary>BillingWorker 실행 주기(시간). 월 1회 이벤트지만 anchor day를 그날 안에 놓치지 않도록 촘촘히 돈다.</summary>
+    public int BillingWorkerIntervalHours { get; set; } = 6;
+
+    /// <summary>grace 종료 며칠 전부터 ContractGracePeriodEnding 알림을 낼지.</summary>
+    public int BillingGraceAlertLeadDays { get; set; } = 3;
 }

@@ -285,3 +285,115 @@ public enum SupportAlertSeverity
     Warning,
     Critical
 }
+
+// ===== 5단계: 구독·과금·청구 =====
+
+public enum ProductType
+{
+    OneTime,
+    Recurring,
+    Metered
+}
+
+public enum BillingUnit
+{
+    Month,
+    Year,
+    Each,
+    Seconds,
+    Tokens,
+    Messages
+}
+
+public enum ContractStatus
+{
+    Draft,
+    Active,
+    Suspended,
+    Ended,
+    Cancelled
+}
+
+public enum BillingCycle
+{
+    Monthly,
+    Quarterly,
+    Yearly
+}
+
+public enum ContractLineBillingType
+{
+    OneTime,
+    Recurring,
+    Metered
+}
+
+public enum DiscountType
+{
+    None,
+    FixedAmount,
+    Percentage
+}
+
+public enum BillingPeriodStatus
+{
+    Open,
+    Calculating,
+    Draft,
+    Finalized,
+    Voided
+}
+
+public enum InvoiceStatus
+{
+    Draft,
+    ReadyForReview,
+    Issued,
+    PartiallyPaid,
+    Paid,
+    Overdue,
+    Voided,
+    WrittenOff
+}
+
+public enum InvoiceLineType
+{
+    Subscription,
+    Usage,
+    OneTime,
+    Discount,
+    Credit,
+    ManualAdjustment
+}
+
+public enum PaymentMethod
+{
+    BankTransfer,
+    CardManual,
+    Cash,
+    Other
+}
+
+public enum BillingAdjustmentType
+{
+    Credit,
+    Debit,
+    Waiver,
+    RefundPending
+}
+
+/// <summary>운영자가 실행해야 실제 반영되는 알림 전용 타입 — 이 enum이 발생해도 entitlement는 자동으로 바뀌지 않는다.</summary>
+public enum BillingAlertType
+{
+    ContractGracePeriodEnding,
+    ContractGracePeriodEnded,
+    InvoiceOverdue,
+    InvoiceIssueBlockedDuplicatePeriod
+}
+
+public enum BillingAlertSeverity
+{
+    Info,
+    Warning,
+    Critical
+}

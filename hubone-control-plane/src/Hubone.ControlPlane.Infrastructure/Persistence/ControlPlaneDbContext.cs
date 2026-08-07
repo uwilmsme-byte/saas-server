@@ -1,4 +1,5 @@
 using Hubone.ControlPlane.Domain;
+using Hubone.ControlPlane.Domain.Billing;
 using Hubone.ControlPlane.Domain.Support;
 using Hubone.ControlPlane.Domain.Updates;
 using Hubone.ControlPlane.Domain.Usage;
@@ -48,6 +49,16 @@ public class ControlPlaneDbContext : DbContext
     public DbSet<DiagnosticBundleAccessLog> DiagnosticBundleAccessLogs => Set<DiagnosticBundleAccessLog>();
     public DbSet<RemoteActionRequest> RemoteActionRequests => Set<RemoteActionRequest>();
     public DbSet<SupportAlert> SupportAlerts => Set<SupportAlert>();
+
+    public DbSet<ProductCatalogItem> ProductCatalogItems => Set<ProductCatalogItem>();
+    public DbSet<CustomerContract> CustomerContracts => Set<CustomerContract>();
+    public DbSet<ContractLineItem> ContractLineItems => Set<ContractLineItem>();
+    public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+    public DbSet<InvoiceLineItem> InvoiceLineItems => Set<InvoiceLineItem>();
+    public DbSet<PaymentRecord> PaymentRecords => Set<PaymentRecord>();
+    public DbSet<BillingAdjustment> BillingAdjustments => Set<BillingAdjustment>();
+    public DbSet<BillingAlert> BillingAlerts => Set<BillingAlert>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -192,9 +203,23 @@ public class ControlPlaneDbContext : DbContext
 
         modelBuilder.Entity<RateCardItem>(e =>
         {
-            e.Property(x => x.UnitPrice).HasPrecision(18, 4);
+            // 이 리포지토리는 자동 생성 migration에서 RenameColumn/DropColumn을 금지한다(MigrationSafetyTests).
+            // UnitPrice → UnitPriceExcludingVat 개명은 rename 대신 expand 방식으로 처리한다:
+            // 예전 컬럼은 CLR 프로퍼티 없는 shadow property로 남겨(값 보존, 코드에서는 더 이상 사용하지 않음)
+            // 새 컬럼을 별도로 추가한다. 실제 컬럼 제거는 별도의 수동 승인된 contract 마이그레이션에서 처리한다.
+            e.Property<decimal>("UnitPrice").HasPrecision(18, 4);
+            e.Property(x => x.UnitPriceExcludingVat).HasPrecision(18, 4);
             e.Property(x => x.MinimumBillableQuantity).HasPrecision(18, 4);
-            e.HasIndex(x => new { x.RateCardId, x.ServiceCode }).IsUnique();
+            e.Property(x => x.VatRate).HasPrecision(5, 4);
+            e.Property(x => x.BillingUnit).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.IncludedQuantity).HasPrecision(18, 4);
+            e.Property(x => x.OverageUnitPriceExcludingVat).HasPrecision(18, 4);
+            // 항목당 ServiceCode(종량) 또는 ProductCode(구독/일회성) 중 정확히 하나만 채워지므로,
+            // 각각 채워진 경우에만 유효한 필터드 unique index로 자연키 중복을 막는다.
+            e.HasIndex(x => new { x.RateCardId, x.ServiceCode }).IsUnique()
+                .HasFilter("\"ServiceCode\" IS NOT NULL");
+            e.HasIndex(x => new { x.RateCardId, x.ProductCode }).IsUnique()
+                .HasFilter("\"ProductCode\" IS NOT NULL");
         });
 
         modelBuilder.Entity<TenantPortalApiKey>(e =>
@@ -308,6 +333,103 @@ public class ControlPlaneDbContext : DbContext
             e.HasIndex(x => x.Status);
             e.HasIndex(x => x.SubmittedAtUtc);
             // 승인 전에는 어떤 Tenant/Site와도 연결이 없으므로 FK를 강제하지 않는다.
+        });
+
+        // ===== 5단계: 구독·과금·청구 =====
+
+        modelBuilder.Entity<ProductCatalogItem>(e =>
+        {
+            e.Property(x => x.ProductType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.BillingUnit).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.ProductCode).IsUnique();
+        });
+
+        modelBuilder.Entity<CustomerContract>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.BillingCycle).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.ContractNumber).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.Status });
+            // 계약/청구 원장은 다른 재무 이력과 마찬가지로 Tenant 삭제 정책과 독립적으로 남아야 하므로 FK를 강제하지 않는다.
+            e.HasOne<RateCard>().WithMany()
+                .HasForeignKey(x => x.RateCardId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ContractLineItem>(e =>
+        {
+            e.Property(x => x.Quantity).HasPrecision(18, 4);
+            e.Property(x => x.BillingType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.UnitPriceOverrideExcludingVat).HasPrecision(18, 2);
+            e.Property(x => x.IncludedQuantityOverride).HasPrecision(18, 4);
+            e.Property(x => x.DiscountType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.DiscountValue).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.CustomerContractId, x.ProductCode, x.IsActive });
+            e.HasOne(x => x.CustomerContract).WithMany(c => c.LineItems)
+                .HasForeignKey(x => x.CustomerContractId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<BillingPeriod>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            // "동일 계약·동일 기간 Invoice 중복 생성 금지"의 최종 DB 방어선.
+            e.HasIndex(x => new { x.CustomerContractId, x.PeriodStartUtc }).IsUnique();
+            e.HasOne(x => x.CustomerContract).WithMany()
+                .HasForeignKey(x => x.CustomerContractId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Invoice>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.SubtotalExcludingVat).HasPrecision(18, 2);
+            e.Property(x => x.VatAmount).HasPrecision(18, 2);
+            e.Property(x => x.TotalAmountIncludingVat).HasPrecision(18, 2);
+            e.Property(x => x.PaidAmount).HasPrecision(18, 2);
+            e.Property(x => x.OutstandingAmount).HasPrecision(18, 2);
+            e.HasIndex(x => x.InvoiceNumber).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.Status });
+            // Voided invoice가 이력으로 남고 같은 기간에 새 Draft가 다시 생길 수 있어 non-unique.
+            e.HasIndex(x => x.BillingPeriodId);
+        });
+
+        modelBuilder.Entity<InvoiceLineItem>(e =>
+        {
+            e.Property(x => x.LineType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Quantity).HasPrecision(18, 4);
+            e.Property(x => x.UnitPriceExcludingVat).HasPrecision(18, 4);
+            e.Property(x => x.LineAmountExcludingVat).HasPrecision(18, 2);
+            e.Property(x => x.VatRate).HasPrecision(5, 4);
+            e.Property(x => x.VatAmount).HasPrecision(18, 2);
+            e.Property(x => x.TotalAmountIncludingVat).HasPrecision(18, 2);
+            e.HasIndex(x => x.InvoiceId);
+            e.HasOne(x => x.Invoice).WithMany(i => i.LineItems)
+                .HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PaymentRecord>(e =>
+        {
+            e.Property(x => x.PaymentMethod).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.HasIndex(x => x.InvoiceId);
+            e.HasOne(x => x.Invoice).WithMany(i => i.Payments)
+                .HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<BillingAdjustment>(e =>
+        {
+            e.Property(x => x.AdjustmentType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.AmountExcludingVat).HasPrecision(18, 2);
+            e.Property(x => x.VatRate).HasPrecision(5, 4);
+            e.HasIndex(x => x.TenantId);
+            e.HasIndex(x => x.InvoiceId);
+            e.HasOne(x => x.Invoice).WithMany()
+                .HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<BillingAlert>(e =>
+        {
+            e.Property(x => x.AlertType).HasConversion<string>().HasMaxLength(64);
+            e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.TenantId, x.AlertType, x.DedupeKey });
         });
     }
 }

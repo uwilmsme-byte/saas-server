@@ -70,7 +70,7 @@ public class AdminUsageController : ControllerBase
             {
                 Policy = UsageEventIngestionService.ToDto(policy, summary),
                 OverageQuantity = overage,
-                EstimatedOverageCostAmount = rateItem is null ? null : overage * rateItem.UnitPrice,
+                EstimatedOverageCostAmount = rateItem is null ? null : overage * rateItem.UnitPriceExcludingVat,
                 EstimatedOverageCostCurrency = rateItem?.Currency,
                 RateCardVersion = activeRateCard?.Version,
             });

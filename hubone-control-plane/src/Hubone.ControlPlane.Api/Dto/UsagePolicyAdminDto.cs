@@ -62,11 +62,20 @@ public sealed class UpsertUsagePlanAllowanceRequest
 
 public sealed class RateCardItemInput
 {
-    public required string ServiceCode { get; set; }
+    /// <summary>종량 서비스일 때만 채움(ProductCode와 정확히 하나만).</summary>
+    public string? ServiceCode { get; set; }
+
+    /// <summary>구독/일회성 상품일 때만 채움(ServiceCode와 정확히 하나만).</summary>
+    public string? ProductCode { get; set; }
+
     public decimal UnitPrice { get; set; }
     public string Currency { get; set; } = "KRW";
     public decimal? MinimumBillableQuantity { get; set; }
     public string RoundingRule { get; set; } = "RoundUp";
+    public decimal VatRate { get; set; } = 0.10m;
+    public string BillingUnit { get; set; } = "Each";
+    public decimal? IncludedQuantity { get; set; }
+    public decimal? OverageUnitPrice { get; set; }
 }
 
 public sealed class CreateRateCardRequest
@@ -79,11 +88,16 @@ public sealed class CreateRateCardRequest
 public sealed class RateCardItemResponse
 {
     public Guid Id { get; set; }
-    public required string ServiceCode { get; set; }
+    public string? ServiceCode { get; set; }
+    public string? ProductCode { get; set; }
     public decimal UnitPrice { get; set; }
     public required string Currency { get; set; }
     public decimal? MinimumBillableQuantity { get; set; }
     public required string RoundingRule { get; set; }
+    public decimal VatRate { get; set; }
+    public required string BillingUnit { get; set; }
+    public decimal? IncludedQuantity { get; set; }
+    public decimal? OverageUnitPrice { get; set; }
 }
 
 public sealed class RateCardResponse

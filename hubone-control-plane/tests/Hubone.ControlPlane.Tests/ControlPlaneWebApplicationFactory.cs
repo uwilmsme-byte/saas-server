@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using Hubone.ControlPlane.Api.Dto;
 using Hubone.ControlPlane.Infrastructure.Persistence;
 using Hubone.Shared.Crypto;
 using Hubone.Shared.Dto;
@@ -28,6 +30,23 @@ public sealed class ControlPlaneWebApplicationFactory : WebApplicationFactory<Pr
     {
         var client = CreateClient();
         client.DefaultRequestHeaders.Add(AdminAuthHeaders.ApiKey, AdminApiKey);
+        return client;
+    }
+
+    /// <summary>
+    /// 관리자 API로 tenant 전용 portal API key를 먼저 발급받은 뒤, 그 키를 헤더에 붙인 클라이언트를 반환한다.
+    /// 5단계 Portal Billing API 테스트(BillingPortalDto 응답에 내부정보가 없는지 확인 등)가 사용한다.
+    /// </summary>
+    public async Task<HttpClient> CreatePortalClientAsync(Guid tenantId)
+    {
+        using var admin = CreateAdminClient();
+        var resp = await admin.PostAsync($"api/admin/tenants/{tenantId}/portal-api-keys", content: null);
+        resp.EnsureSuccessStatusCode();
+        var body = (await resp.Content.ReadFromJsonAsync<IssuePortalApiKeyResponse>())!;
+
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(PortalAuthHeaders.TenantId, tenantId.ToString());
+        client.DefaultRequestHeaders.Add(PortalAuthHeaders.ApiKey, body.ApiKey);
         return client;
     }
 

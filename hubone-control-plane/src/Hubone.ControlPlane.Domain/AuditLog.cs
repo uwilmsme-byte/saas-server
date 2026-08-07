@@ -74,4 +74,22 @@ public static class AuditActions
     public const string TenantSignupRequestSubmitted = "tenant_signup_request.submitted";
     public const string TenantSignupRequestApproved = "tenant_signup_request.approved";
     public const string TenantSignupRequestRejected = "tenant_signup_request.rejected";
+
+    public const string ProductCreated = "billing.product.created";
+    public const string ProductUpdated = "billing.product.updated";
+    public const string ContractCreated = "billing.contract.created";
+    public const string ContractUpdated = "billing.contract.updated";
+    public const string ContractActivated = "billing.contract.activated";
+    public const string ContractEnded = "billing.contract.ended";
+    public const string ContractCancelled = "billing.contract.cancelled";
+    public const string ContractSubscriptionFeaturesRestricted = "billing.contract.subscription_features_restricted";
+    public const string ContractSubscriptionFeaturesRestored = "billing.contract.subscription_features_restored";
+    public const string BillingPeriodGenerated = "billing.period.generated";
+    public const string InvoiceDraftCreated = "billing.invoice.draft_created";
+    public const string InvoiceRecalculated = "billing.invoice.recalculated";
+    public const string InvoiceSubmittedForReview = "billing.invoice.submitted_for_review";
+    public const string InvoiceIssued = "billing.invoice.issued";
+    public const string InvoiceVoided = "billing.invoice.voided";
+    public const string PaymentRecorded = "billing.payment.recorded";
+    public const string AdjustmentCreated = "billing.adjustment.created";
 }

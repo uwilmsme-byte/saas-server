@@ -1,7 +1,9 @@
 using Hubone.ControlPlane.Domain;
+using Hubone.ControlPlane.Domain.Billing;
 using Hubone.ControlPlane.Domain.Support;
 using Hubone.ControlPlane.Domain.Usage;
 using Hubone.ControlPlane.Infrastructure.Persistence;
+using Hubone.Shared.Billing;
 using Hubone.Shared.Entitlements;
 using Hubone.Shared.Usage;
 using Microsoft.EntityFrameworkCore;
@@ -56,9 +58,10 @@ public static class SeedData
         db.Subscriptions.Add(subscription);
         db.FeatureEntitlements.AddRange(entitlements);
 
-        SeedUsageCatalogAndPlan(db);
+        var rateCard = SeedUsageCatalogAndPlan(db);
         SeedUpdateRings(db);
         SeedDiagnosticProfiles(db);
+        SeedBilling(db, tenant.Id, rateCard);
 
         await db.SaveChangesAsync(ct);
 
@@ -67,8 +70,8 @@ public static class SeedData
             tenant.Id, tenant.Name, site.Id, site.Name, DemoPlanCode);
     }
 
-    /// <summary>2단계: 사용량 서비스 Catalog + beta plan 기본 포함량 + 예시 RateCard.</summary>
-    private static void SeedUsageCatalogAndPlan(ControlPlaneDbContext db)
+    /// <summary>2단계: 사용량 서비스 Catalog + beta plan 기본 포함량 + 예시 RateCard. 5단계가 실제 청구에 쓸 RateCard를 반환한다.</summary>
+    private static RateCard SeedUsageCatalogAndPlan(ControlPlaneDbContext db)
     {
         var catalog = new List<UsageServiceCatalog>
         {
@@ -99,6 +102,17 @@ public static class SeedData
         };
         db.UsagePlanAllowances.AddRange(planAllowances);
 
+        // 5단계 gap 해소: Subscription.PlanCode="beta"에 대응하는 실제 Plan row가 그동안 없었다.
+        db.Plans.Add(new Plan
+        {
+            PlanCode = DemoPlanCode,
+            DisplayName = "Beta",
+            BillingType = PlanBillingType.Standard,
+            MonthlyPriceKrw = 0m,
+            Status = PlanStatus.Active,
+            Description = "베타 기간 무료 플랜 — 5단계 CustomerContract가 실제 구독료를 대신 관리한다.",
+        });
+
         var rateCard = new RateCard
         {
             Version = "2026.08-dev",
@@ -107,18 +121,92 @@ public static class SeedData
         };
         var rateCardItems = new List<RateCardItem>
         {
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.AiSttSeconds, UnitPrice = 5m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.AiLlmInputTokens, UnitPrice = 0.01m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.AiLlmOutputTokens, UnitPrice = 0.03m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingSmsCount, UnitPrice = 9m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingLmsCount, UnitPrice = 30m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingMmsCount, UnitPrice = 200m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingAlimtalkCount, UnitPrice = 8m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingWhatsappTemplateCount, UnitPrice = 15m, Currency = "KRW" },
-            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.StorageDiagnosticLogMb, UnitPrice = 1m, Currency = "KRW" },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.AiSttSeconds, UnitPriceExcludingVat = 5m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Seconds, IncludedQuantity = 36_000 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.AiLlmInputTokens, UnitPriceExcludingVat = 0.01m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Tokens, IncludedQuantity = 2_000_000 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.AiLlmOutputTokens, UnitPriceExcludingVat = 0.03m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Tokens, IncludedQuantity = 500_000 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingSmsCount, UnitPriceExcludingVat = 9m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Messages, IncludedQuantity = 1_000 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingLmsCount, UnitPriceExcludingVat = 30m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Messages, IncludedQuantity = 300 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingMmsCount, UnitPriceExcludingVat = 200m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Messages, IncludedQuantity = 100 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingAlimtalkCount, UnitPriceExcludingVat = 8m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Messages, IncludedQuantity = 500 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.MessagingWhatsappTemplateCount, UnitPriceExcludingVat = 15m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Messages, IncludedQuantity = 200 },
+            new() { RateCardId = rateCard.Id, ServiceCode = UsageServiceCodes.StorageDiagnosticLogMb, UnitPriceExcludingVat = 1m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Each, IncludedQuantity = 500 },
+            // 5단계: 종량 상품과 별개로 구독/일회성 상품 가격도 같은 RateCard(=PriceBook 역할)에 함께 둔다.
+            new() { RateCardId = rateCard.Id, ProductCode = BillingProductCodes.BaseSubscription, UnitPriceExcludingVat = 300_000m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Month },
+            new() { RateCardId = rateCard.Id, ProductCode = BillingProductCodes.InitialInstallation, UnitPriceExcludingVat = 500_000m, Currency = "KRW", VatRate = 0.10m, BillingUnit = BillingUnit.Each },
         };
         db.RateCards.Add(rateCard);
         db.RateCardItems.AddRange(rateCardItems);
+
+        return rateCard;
+    }
+
+    /// <summary>5단계: ProductCatalogItem 카탈로그 + 서울프라임치과 shadow billing용 CustomerContract.</summary>
+    private static void SeedBilling(ControlPlaneDbContext db, Guid tenantId, RateCard rateCard)
+    {
+        db.ProductCatalogItems.AddRange(
+            new ProductCatalogItem { ProductCode = BillingProductCodes.BaseSubscription, DisplayName = "HUBONE 기본 구독", ProductType = ProductType.Recurring, BillingUnit = BillingUnit.Month },
+            new ProductCatalogItem { ProductCode = BillingProductCodes.InitialInstallation, DisplayName = "초기 설치비", ProductType = ProductType.OneTime, BillingUnit = BillingUnit.Each },
+            new ProductCatalogItem { ProductCode = "usage.ai.stt", DisplayName = "AI STT (초)", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Seconds, ServiceCode = UsageServiceCodes.AiSttSeconds },
+            new ProductCatalogItem { ProductCode = "usage.ai.llm.input", DisplayName = "LLM 입력 토큰", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Tokens, ServiceCode = UsageServiceCodes.AiLlmInputTokens },
+            new ProductCatalogItem { ProductCode = "usage.ai.llm.output", DisplayName = "LLM 출력 토큰", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Tokens, ServiceCode = UsageServiceCodes.AiLlmOutputTokens },
+            new ProductCatalogItem { ProductCode = "usage.messaging.sms", DisplayName = "SMS 발송", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Messages, ServiceCode = UsageServiceCodes.MessagingSmsCount },
+            new ProductCatalogItem { ProductCode = "usage.messaging.lms", DisplayName = "LMS 발송", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Messages, ServiceCode = UsageServiceCodes.MessagingLmsCount },
+            new ProductCatalogItem { ProductCode = "usage.messaging.mms", DisplayName = "MMS 발송", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Messages, ServiceCode = UsageServiceCodes.MessagingMmsCount },
+            new ProductCatalogItem { ProductCode = "usage.messaging.alimtalk", DisplayName = "알림톡 발송", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Messages, ServiceCode = UsageServiceCodes.MessagingAlimtalkCount },
+            new ProductCatalogItem { ProductCode = "usage.messaging.whatsapp", DisplayName = "WhatsApp 템플릿 발송", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Messages, ServiceCode = UsageServiceCodes.MessagingWhatsappTemplateCount },
+            new ProductCatalogItem { ProductCode = "usage.diagnostics.storage", DisplayName = "진단 로그 보관", ProductType = ProductType.Metered, BillingUnit = BillingUnit.Each, ServiceCode = UsageServiceCodes.StorageDiagnosticLogMb });
+
+        // 서울프라임치과 shadow billing: 계약은 Active로 시딩하되 Invoice는 만들지 않는다 —
+        // BillingWorker 최초 tick(또는 운영자의 수동 /billing-periods/generate 호출)이 자연스럽게
+        // Draft invoice를 만드는 흐름을 그대로 데모로 보여주기 위함이다. 병원명은 코드에 하드코딩하지
+        // 않는다 — 할인은 아래 ContractLineItem.DiscountType override로만 표현된다.
+        var now = DateTime.UtcNow;
+        var contractNumber = "CTR-DEMO-0001";
+        var contract = new CustomerContract
+        {
+            TenantId = tenantId,
+            ContractNumber = contractNumber,
+            Status = ContractStatus.Active,
+            StartsOn = now.AddDays(-1),
+            BillingCycle = BillingCycle.Monthly,
+            BillingAnchorDay = 1,
+            RateCardId = rateCard.Id,
+            PaymentTermsDays = 15,
+            GraceDays = 14,
+            ProrationEnabled = true,
+        };
+        contract.LineItems.Add(new ContractLineItem
+        {
+            CustomerContractId = contract.Id,
+            ProductCode = BillingProductCodes.BaseSubscription,
+            Quantity = 1m,
+            BillingType = ContractLineBillingType.Recurring,
+            DiscountType = DiscountType.Percentage,
+            DiscountValue = 100m, // 베타 기간 100% 할인 — 특정 병원명이 아닌 계약 override로만 표현
+            StartsOn = contract.StartsOn,
+        });
+        contract.LineItems.Add(new ContractLineItem
+        {
+            CustomerContractId = contract.Id,
+            ProductCode = BillingProductCodes.InitialInstallation,
+            Quantity = 1m,
+            BillingType = ContractLineBillingType.OneTime,
+            DiscountType = DiscountType.Percentage,
+            DiscountValue = 100m,
+            StartsOn = contract.StartsOn,
+        });
+        db.CustomerContracts.Add(contract);
+
+        // CustomerContract.Activate()(IContractService)와 동일하게 Subscription row를 만들어야
+        // entitlement 파이프라인이 이 계약을 "현재 구독"으로 인식한다(가장 최근 CreatedAtUtc 기준).
+        db.Subscriptions.Add(new Subscription
+        {
+            TenantId = tenantId,
+            PlanCode = $"contract:{contractNumber}",
+            Status = SubscriptionStatus.Active,
+            StartsAtUtc = contract.StartsOn,
+            EndsAtUtc = contract.EndsOn,
+        });
     }
 
     /// <summary>3단계: 점진 배포 ring. Internal(서울프라임치과 검증용) → Beta → Stable 순서.</summary>
