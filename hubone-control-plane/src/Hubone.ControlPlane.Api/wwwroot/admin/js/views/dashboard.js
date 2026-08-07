@@ -5,20 +5,32 @@ const DASHBOARD_REFRESH_MS = 20000;
 // 대시보드는 "지금 승인 대기가 몇 건인지" 같은 값이 계속 바뀌므로, 이 화면에 머무는 동안은
 // 주기적으로 다시 조회해 그린다. router.js가 라우트를 벗어날 때 반환된 정리 함수를 호출해준다.
 Views.dashboard = async function (container) {
-  await renderOnce(container);
+  // router.js는 #content 엘리먼트를 라우트가 바뀌어도 재사용한다(innerHTML만 교체) — 그래서
+  // "document.body.contains(container)"만으로는 이 화면을 떠났는지 알 수 없다(container가 항상
+  // 문서에 붙어있으므로). 다른 라우트로 넘어가기 직전에 시작된 fetch가 늦게 응답하면, 이미
+  // 화면이 바뀐 뒤인데도 그 위에 대시보드 내용을 덮어쓰는 문제가 있었다(2026-08-07 발견 —
+  // nav는 "가입병원"인데 내용은 대시보드로 저절로 바뀌는 증상). active 플래그로 이 화면을
+  // 떠난 뒤 도착한 응답은 버리도록 한다.
+  const state = { active: true };
+  await renderOnce(container, state);
   const timer = setInterval(() => {
-    // 다른 라우트로 이미 넘어갔는데 타이머가 안 지워졌을 가능성에 대비해, 이 컨테이너가 여전히
-    // 문서에 붙어있을 때만 다시 그린다.
-    if (document.body.contains(container)) {
-      renderOnce(container).catch((err) => console.error("dashboard refresh failed", err));
+    if (state.active) {
+      renderOnce(container, state).catch((err) => console.error("dashboard refresh failed", err));
     }
   }, DASHBOARD_REFRESH_MS);
 
-  return () => clearInterval(timer);
+  return () => {
+    state.active = false;
+    clearInterval(timer);
+  };
 };
 
-async function renderOnce(container) {
+async function renderOnce(container, state) {
   const s = await apiFetch("/api/admin/dashboard-summary");
+  if (state && !state.active) {
+    // fetch가 진행되는 동안 다른 라우트로 이미 넘어감 — 이 응답은 버린다.
+    return;
+  }
 
   container.innerHTML = `
     <h2 style="margin-bottom:12px;font-size:16px">운영 현황</h2>
