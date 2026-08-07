@@ -4,6 +4,7 @@ const NAV_ITEMS = [
   { section: "/dashboard", label: "대시보드" },
   { section: "/tenants", label: "가입병원" },
   { section: "/signup-requests", label: "가입 신청" },
+  { section: "/pricing", label: "요금 정책" },
   { section: "/updates", label: "업데이트" },
   { section: "/audit", label: "감사 로그" },
 ];
@@ -125,6 +126,7 @@ route("/login", async () => { /* renderShell이 로그인 화면을 이미 그�
 route("/dashboard", (c) => Views.dashboard(c));
 route("/tenants", (c) => Views.tenantList(c));
 route("/signup-requests", (c) => Views.signupRequests(c));
+route("/pricing", (c) => Views.pricing(c));
 route("/tenants/:tenantId", (c, p) => Views.tenantDetail(c, p));
 route("/tenants/:tenantId/devices/:deviceId", (c, p) => Views.deviceDetail(c, p));
 route("/tenants/:tenantId/support/diagnostics/:requestId", (c, p) => Views.diagnosticDetail(c, p));

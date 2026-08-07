@@ -30,6 +30,11 @@ public static class AuditActions
     public const string UsageManualAdjustment = "usage.manual_adjustment";
     public const string RateCardCreated = "usage.rate_card.created";
     public const string RateCardActivated = "usage.rate_card.activated";
+    public const string RateCardRetired = "usage.rate_card.retired";
+    public const string UsageCatalogEntryCreated = "usage.catalog_entry.created";
+    public const string UsageCatalogEntryUpdated = "usage.catalog_entry.updated";
+    public const string UsagePlanAllowanceChanged = "usage.plan_allowance.changed";
+    public const string UsagePlanAllowanceDeleted = "usage.plan_allowance.deleted";
     public const string UsageEventPermanentlyRejected = "usage.event.permanently_rejected";
     public const string DeviceSyncFailureRepeated = "device.sync_failure.repeated";
     public const string UsageOfflineEmergencyAllowanceExceeded = "usage.offline_emergency_allowance.exceeded";

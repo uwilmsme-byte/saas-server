@@ -485,6 +485,7 @@ Swagger만으로 운영하기 번거로운 일상 작업(가입병원 등록, �
 |---|---|
 | 대시보드 | 가입병원/병원 서버 수, 24시간 이상 연락 끊긴 서버, 미확인 알림(사용량/업데이트/원격지원), 승인 대기 중인 진단·원격조치 건수 |
 | 가입병원 | 목록/검색/등록, 상세 화면 안에 지점·병원 서버·사용량·entitlement·원격지원 서브탭 |
+| 요금 정책 | 서비스 카탈로그(신규 과금 항목 추가/수정)·플랜 기본 포함량·Rate Card(생성/발행/은퇴) 관리 |
 | 업데이트 | 릴리스 등록(artifact 업로드)/발행/철회, 배포 Ring 관리, 배포 이력(일시정지/재개/취소) |
 | 감사 로그 | 전체 또는 특정 가입병원 기준 AuditLog 조회 |
 
@@ -687,6 +688,39 @@ curl -s -X POST "$BASE/api/devices/usage-authorizations/$AUTH_ID/complete" \
 생성 순서대로(`ORDER BY CreatedAtUtc`) 배치 전송한다. 응답의 `AcceptedEventIds`/`AlreadyExistedEventIds`는
 `Acknowledged`로, `Rejected`는 개별적으로 `PermanentlyRejected`로 마크되어 나머지 배치를 막지 않는다.
 같은 이벤트가 재시도로 여러 번 전송돼도 `EventId` unique 인덱스 덕분에 원장에는 한 번만 반영된다.
+
+### 요금 정책 관리 (서비스 카탈로그 / 플랜 기본값 / Rate Card)
+
+처음에는 이 세 가지가 전부 `SeedData.cs`에만 하드코딩되어 있어서 바꾸려면 코드 수정 + 재배포가
+필요했다. Admin API/콘솔("요금 정책" 탭)로 관리할 수 있게 만들었다 — **병원별 override**(`TenantUsagePolicy`,
+`/api/admin/tenants/{tenantId}/usage/policies/*`)는 이미 1단계부터 API가 있었지만, 그 위 단계(플랜
+자체의 기본값, 서비스 카탈로그, 단가표)는 이번에 추가됐다.
+
+```
+① 서비스 카탈로그   "무엇을 계량 대상으로 할 것인가"        GET/POST/PUT  /api/admin/usage-catalog
+② Feature Entitlement "그 기능을 이 병원이 쓸 수 있는가"     PUT /api/admin/tenants/{id}/entitlements/{code}  (1단계부터 있음)
+③ Plan Allowance     "플랜 기본 포함량/한도"                GET/PUT/DELETE /api/admin/usage-plans/{planCode}/{serviceCode}
+   Tenant 정책override "병원별 예외"                         GET/PUT /api/admin/tenants/{id}/usage/policies/*  (2단계부터 있음)
+④ Rate Card          "단가 — 추정 비용 표시 전용, 실제 청구 아님"  POST /api/admin/rate-cards, .../activate, .../retire
+```
+
+- **서비스 카탈로그는 DB 테이블이라 배포 없이 즉시 반영된다.** `UsagePolicyResolver`가 캐시 없이
+  매 요청마다 DB를 직접 읽는다(`AiSttSeconds` 같은 상수는 seed 기본값/오타 방지용일 뿐, 실제 판단
+  기준은 항상 DB). `ServiceCode`는 `UsageEvent`/`RateCardItem` 등에서 계속 자연키로 참조되므로
+  삭제 API는 없다 — 그만 쓰게 하려면 `defaultEnabled: false`로 끈다.
+- **플랜(Plan)에는 별도 마스터 테이블이 없다.** `PlanCode` 문자열 하나로 `UsagePlanAllowance` 행들을
+  묶는 것 자체가 "플랜 정의"다 — `Subscription.PlanCode`도 같은 문자열을 참조한다. 그래서 "새 플랜
+  만들기"는 그냥 새로운 `planCode`로 `PUT /api/admin/usage-plans/{새코드}/{serviceCode}`를 호출하는
+  것과 같다.
+- **Rate Card는 항상 `Draft`로 생성되고, `/activate`를 호출해야 `Active`가 된다**(실수로 바로 적용되는
+  것 방지). 발행 시 기존에 `Active`였던 카드는 자동으로 `Retired` 처리된다 — "Active는 최대 1개"를
+  항상 보장해야, 운영자 화면의 추정 비용 계산이 "최신 Active 하나"를 신뢰하고 조회할 수 있다
+  (`AdminUsageController.GetSummary`가 이 가정에 의존함 — `ActivatingNewRateCard_RetiresThePreviouslyActiveOne`
+  테스트로 고정해둠). **여전히 실제 결제/청구서 발행과는 무관** — PG 연동은 범위 밖이다.
+
+**다음 단계로 남긴 것**: 실제 결제/청구 연동, Rate Card 변경 이력의 "지난달엔 얼마였는지" 조회 화면
+(지금은 `GET /api/admin/rate-cards`로 전체 목록은 보이지만 "이 기간엔 이 카드가 적용됐다"는 계산은
+안 함), 서비스 카탈로그 삭제(현재는 의도적으로 없음 — 위 이유 참고).
 
 ---
 
@@ -1207,7 +1241,7 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 ```bash
 cd hubone-control-plane
 dotnet build                      # 전체 솔루션 빌드 — 0 Warning / 0 Error 확인됨
-dotnet test                       # ControlPlane.Tests(97) + LocalAgent.Tests(36) + Updater.Tests(11) = 144 통과 확인됨
+dotnet test                       # ControlPlane.Tests(111) + LocalAgent.Tests(36) + Updater.Tests(11) = 158 통과 확인됨
 ```
 
 ### 완료 기준 테스트 매핑 — 1단계
