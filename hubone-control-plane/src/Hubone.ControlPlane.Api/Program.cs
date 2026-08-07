@@ -9,8 +9,10 @@ using Hubone.ControlPlane.Infrastructure.Services.Usage;
 using Hubone.ControlPlane.Infrastructure.Services.Support;
 using Hubone.Shared.Crypto;
 using Hubone.Shared.Dto;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Models;
@@ -51,6 +53,22 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddScoped<IAuditLogService, AuditLogService>();
 builder.Services.AddScoped<IEntitlementIssuer, EntitlementIssuer>();
 builder.Services.AddScoped<IAdminAuthorizationService, ApiKeyAdminAuthorizationService>();
+builder.Services.AddScoped<ITenantSignupService, TenantSignupService>();
+
+// 공개 가입 신청(api/public/signup)은 인증이 없으므로 IP당 요청 수를 제한한다 — 스팸/DoS 완화.
+// 전역 카운터가 아니라 IP별로 파티션한다(한 명이 남용해도 다른 병원의 신청이 막히지 않게).
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("signup", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromHours(1),
+            QueueLimit = 0,
+        }));
+});
 
 // --- 2단계: 사용량 계량 ---
 builder.Services.AddScoped<IUsagePolicyResolver, UsagePolicyResolver>();
@@ -223,6 +241,7 @@ app.UseStaticFiles();
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapControllers();
 app.MapMetrics().AllowAnonymous();

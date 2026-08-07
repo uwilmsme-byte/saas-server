@@ -99,6 +99,8 @@ public class AdminController : ControllerBase
             a.Status == Hubone.ControlPlane.Domain.RemoteActionStatus.Requested ||
             a.Status == Hubone.ControlPlane.Domain.RemoteActionStatus.DeliveredToDevice ||
             a.Status == Hubone.ControlPlane.Domain.RemoteActionStatus.AwaitingClinicApproval, ct);
+        var pendingSignups = await _db.TenantSignupRequests.CountAsync(
+            r => r.Status == Hubone.ControlPlane.Domain.TenantSignupStatus.Pending, ct);
 
         return Ok(new DashboardSummaryResponse
         {
@@ -111,6 +113,7 @@ public class AdminController : ControllerBase
             UnacknowledgedSupportAlertCount = supportAlerts,
             PendingDiagnosticApprovalCount = pendingDiagnostics,
             PendingRemoteActionApprovalCount = pendingRemoteActions,
+            PendingSignupRequestCount = pendingSignups,
         });
     }
 

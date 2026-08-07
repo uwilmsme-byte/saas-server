@@ -361,10 +361,13 @@ dotnet ef database update \
 ```
 
 모델과 마지막 migration이 일치하는지는 `dotnet ef migrations has-pending-model-changes`로 확인했다
-(이번 구현 완료 시점 기준 pending 없음). 현재 마이그레이션은 3개다: `InitialCreate`(1단계) →
+(이번 구현 완료 시점 기준 pending 없음). 현재 마이그레이션은 5개다: `InitialCreate`(1단계) →
 `AddUsageMetering`(2단계 — Usage 관련 8개 테이블 + `DeviceHeartbeat`의 usage 큐 요약 컬럼 3개 추가) →
 `AddSoftwareUpdates`(3단계 — SoftwareRelease/UpdateRing/DeviceUpdatePolicy/Deployment/
-DeviceUpdateAttempt/DeviceUpdateCommand/UpdateAlert 7개 테이블 추가). 세 마이그레이션 모두
+DeviceUpdateAttempt/DeviceUpdateCommand/UpdateAlert 7개 테이블 추가) →
+`AddSupportDiagnostics`(4단계 — DiagnosticProfile/DiagnosticRequest/DiagnosticBundle/
+DiagnosticBundleAccessLog/RemoteActionRequest/SupportAlert 6개 테이블 추가) →
+`AddTenantSignupRequests`(가입 신청 접수 — `TenantSignupRequest` 테이블 1개 추가). 모든 마이그레이션이
 테이블/컬럼 추가만 있고 삭제 연산이 없다는 것을 `MigrationSafetyTests`가 자동으로 검사한다
 (아래 "자동 rollback 가능한 DB 정책" 절 참고).
 
@@ -504,6 +507,46 @@ Swagger만으로 운영하기 번거로운 일상 작업(가입병원 등록, �
 
 **다음 단계로 남긴 것**: 실제 로그인/세션(OAuth), 사용량/업데이트/원격지원 서브탭의 자동 갱신,
 알림 목록 자체를 클릭해 상세로 이동하는 기능(지금은 숫자만 표시).
+
+## 가입 신청 접수 (셀프서비스 신청 → 운영자 승인)
+
+지금까지 새 가입병원은 운영자가 admin API를 직접 호출해서만 만들 수 있었다. 병원이 스스로 신청할 수
+있는 공개 페이지를 추가했다 — 다만 **"신청 접수"까지만 셀프서비스이고, 실제 활성화는 항상 운영자
+승인을 거친다.** 신원 확인이나 구독 계약 없이 아무나 즉시 Tenant를 만들 수 있게 하는 완전 자동 가입은
+의도적으로 하지 않았다.
+
+### 흐름
+
+```text
+[병원 담당자] http://<서버>/signup/ 접속 → 병원명/담당자/이메일/연락처/메시지 입력 → 제출
+             → POST /api/public/signup (인증 없음, IP당 5회/시간 rate limit, 허니팟 스팸 방지)
+             → TenantSignupRequest(Status=Pending) 생성. 이 시점엔 Tenant/Site/token 전혀 안 만들어짐.
+
+[운영자] Admin 콘솔 "가입 신청" 탭 (또는 GET /api/admin/signup-requests?status=Pending)
+       → 신청 내용 검토
+       → 승인: POST .../approve → Tenant + Site("본원") + enrollment token을 한 번에 생성,
+                토큰 원문은 이 응답에서 딱 한 번만 노출(기존 토큰 발급 API와 동일한 원칙) →
+                운영자가 안전한 채널로 병원에 전달
+       → 거부: POST .../reject { reason } → Status=Rejected, 아무 것도 생성되지 않음
+```
+
+### 스팸/남용 방지
+
+- **Rate limiting**: `api/public/signup`은 IP당 시간당 5회로 제한된다(`AddPolicy("signup", ...)`,
+  `System.Threading.RateLimiting`의 `FixedWindowLimiter`를 IP로 파티션). 초과하면 `429`.
+  전역 카운터가 아니라 IP별이라 한 명의 남용이 다른 병원의 정상 신청을 막지 않는다.
+- **허니팟**: 신청 폼에 `website`라는, 사람 눈에는 안 보이는 필드가 하나 숨어 있다. 봇이 이걸
+  채워서 제출하면 서버는 아무 것도 저장하지 않지만 정상 응답처럼 보이게 돌려준다(봇이 "막혔다"는
+  신호를 얻지 못하게).
+- 서버 쪽에서도 필수 필드/이메일 형식/길이 제한을 다시 검증한다(클라이언트 검증은 우회 가능하므로).
+- 제출자의 IP는 원문이 아니라 해시만 `TenantSignupRequest.SubmitterIpHash`에 남긴다.
+
+### 감사 로그 및 지표
+
+`tenant_signup_request.submitted/approved/rejected`가 `AuditLog`에 남고, 승인 시점에는 기존
+`tenant.created`/`site.created`/`enrollment_token.issued`도 함께 기록된다(승인 = 이 세 액션을
+한 트랜잭션처럼 묶어서 실행하는 것과 같다). 대시보드/네비게이션 배지, `hubone_signup_requests_
+pending_approval` Prometheus gauge에도 승인 대기 건수가 반영된다("모니터링" 절 참고).
 
 ---
 
@@ -1132,9 +1175,12 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
   `SoftwareRelease.Product`를 문자열로 두고 `DeviceType: WindowsClient`를 이미 열어둔 것이 연결점이다.
 - **결제/청구 연동** — PG 결제, 자동 청구, 세금계산서, 실제 결제 처리는 2단계와 마찬가지로 범위 밖이다.
   `RateCard`(2단계)의 "추정 비용" 표시만 존재하고 실제 청구로 연결되지 않는다.
-- **고객 설치 포털** — 병원이 스스로 가입/설치/구독 관리를 하는 셀프서비스 포털은 아직 없다(운영자가
-  admin API로 직접 tenant/site/device를 만드는 현재 흐름을 대체할 예정). 4단계 명세가 명시적으로
-  다음 단계로 남긴 항목이다.
+- **고객 셀프서비스 설치 포털 — 신청 접수까지는 구현됨, 완전 자동 가입은 여전히 범위 밖.** 공개
+  신청 페이지(`wwwroot/signup/`, "가입 신청 접수" 절 참고)로 병원이 스스로 신청서를 낼 수는 있지만,
+  실제 Tenant/Site/enrollment token 생성은 항상 운영자 승인을 거친다 — 신원 확인/구독 계약 없이
+  누구나 즉시 tenant를 만들 수 있게 하는 완전 자동 가입은 의도적으로 하지 않았다. 다음 단계로 남는
+  것은 승인 후 이메일 자동 발송(지금은 운영자가 콘솔에서 직접 복사해 전달), 신청 시 플랜/구독 정보
+  선택(지금은 항상 기본 플랜 없이 Tenant만 생성 — Subscription은 운영자가 별도로 만들어야 함).
 - 파괴적 DB migration의 expand/contract 수동 승인 워크플로 (지금은 "자동 migration에 파괴적 연산이
   없어야 한다"는 규칙만 `MigrationSafetyTests`로 강제 — 실제로 파괴적 변경이 필요할 때의 2단계 배포
   절차/승인 UI는 없음)
@@ -1161,7 +1207,7 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 ```bash
 cd hubone-control-plane
 dotnet build                      # 전체 솔루션 빌드 — 0 Warning / 0 Error 확인됨
-dotnet test                       # ControlPlane.Tests(86) + LocalAgent.Tests(36) + Updater.Tests(11) = 133 통과 확인됨
+dotnet test                       # ControlPlane.Tests(97) + LocalAgent.Tests(36) + Updater.Tests(11) = 144 통과 확인됨
 ```
 
 ### 완료 기준 테스트 매핑 — 1단계

@@ -36,8 +36,9 @@ async function renderOnce(container) {
       <div class="stat-card ${s.unacknowledgedSupportAlertCount > 0 ? "warn" : ""}"><div class="num">${s.unacknowledgedSupportAlertCount}</div><div class="label">원격 지원 알림</div></div>
     </div>
 
-    <h2 style="margin:20px 0 12px;font-size:16px">병원 승인 대기 중</h2>
+    <h2 style="margin:20px 0 12px;font-size:16px">운영자 검토/승인 대기 중</h2>
     <div class="stat-grid">
+      <div class="stat-card ${s.pendingSignupRequestCount > 0 ? "warn" : ""}"><div class="num">${s.pendingSignupRequestCount}</div><div class="label"><a href="#/signup-requests">가입 신청 검토 대기</a></div></div>
       <div class="stat-card ${s.pendingDiagnosticApprovalCount > 0 ? "warn" : ""}"><div class="num">${s.pendingDiagnosticApprovalCount}</div><div class="label">진단 요청 승인 대기</div></div>
       <div class="stat-card ${s.pendingRemoteActionApprovalCount > 0 ? "warn" : ""}"><div class="num">${s.pendingRemoteActionApprovalCount}</div><div class="label">원격조치 승인 대기</div></div>
     </div>

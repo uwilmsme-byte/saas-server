@@ -3,6 +3,7 @@
 const NAV_ITEMS = [
   { section: "/dashboard", label: "대시보드" },
   { section: "/tenants", label: "가입병원" },
+  { section: "/signup-requests", label: "가입 신청" },
   { section: "/updates", label: "업데이트" },
   { section: "/audit", label: "감사 로그" },
 ];
@@ -66,22 +67,27 @@ function stopNavBadgePolling() {
   }
 }
 
+function setNavBadge(section, count) {
+  const link = document.querySelector(`#nav a[data-section="${section}"]`);
+  if (!link) return;
+  const existing = link.querySelector(".nav-badge");
+  if (existing) existing.remove();
+  if (count > 0) {
+    const badge = document.createElement("span");
+    badge.className = "nav-badge";
+    badge.textContent = String(count);
+    link.appendChild(badge);
+  }
+}
+
 async function pollNavBadge() {
-  const link = document.querySelector('#nav a[data-section="/dashboard"]');
-  if (!link || !isLoggedIn()) {
+  if (!isLoggedIn() || !document.getElementById("nav")) {
     return;
   }
   try {
     const s = await apiFetch("/api/admin/dashboard-summary");
-    const pending = (s.pendingDiagnosticApprovalCount || 0) + (s.pendingRemoteActionApprovalCount || 0);
-    const existing = link.querySelector(".nav-badge");
-    if (existing) existing.remove();
-    if (pending > 0) {
-      const badge = document.createElement("span");
-      badge.className = "nav-badge";
-      badge.textContent = String(pending);
-      link.appendChild(badge);
-    }
+    setNavBadge("/dashboard", (s.pendingDiagnosticApprovalCount || 0) + (s.pendingRemoteActionApprovalCount || 0));
+    setNavBadge("/signup-requests", s.pendingSignupRequestCount || 0);
   } catch (err) {
     // 백그라운드 폴링 실패는 조용히 무시한다(401은 apiFetch가 알아서 로그아웃 처리함) — 배지가
     // 잠깐 갱신 안 되는 것뿐이지 화면 전체를 에러로 덮을 일은 아니다.
@@ -118,6 +124,7 @@ function doLogin() {
 route("/login", async () => { /* renderShell이 로그인 화면을 이미 그린다 */ });
 route("/dashboard", (c) => Views.dashboard(c));
 route("/tenants", (c) => Views.tenantList(c));
+route("/signup-requests", (c) => Views.signupRequests(c));
 route("/tenants/:tenantId", (c, p) => Views.tenantDetail(c, p));
 route("/tenants/:tenantId/devices/:deviceId", (c, p) => Views.deviceDetail(c, p));
 route("/tenants/:tenantId/support/diagnostics/:requestId", (c, p) => Views.diagnosticDetail(c, p));

@@ -60,4 +60,8 @@ public static class AuditActions
     public const string RemoteActionRejected = "remote_action.rejected";
     public const string RemoteActionCancelled = "remote_action.cancelled";
     public const string RemoteActionCompleted = "remote_action.completed";
+
+    public const string TenantSignupRequestSubmitted = "tenant_signup_request.submitted";
+    public const string TenantSignupRequestApproved = "tenant_signup_request.approved";
+    public const string TenantSignupRequestRejected = "tenant_signup_request.rejected";
 }

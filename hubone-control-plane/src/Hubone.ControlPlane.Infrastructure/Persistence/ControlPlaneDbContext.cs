@@ -14,6 +14,7 @@ public class ControlPlaneDbContext : DbContext
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<Site> Sites => Set<Site>();
+    public DbSet<TenantSignupRequest> TenantSignupRequests => Set<TenantSignupRequest>();
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<EnrollmentToken> EnrollmentTokens => Set<EnrollmentToken>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
@@ -290,6 +291,14 @@ public class ControlPlaneDbContext : DbContext
             e.Property(x => x.AlertType).HasConversion<string>().HasMaxLength(64);
             e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(32);
             e.HasIndex(x => new { x.TenantId, x.DeviceId, x.AlertType, x.DedupeKey });
+        });
+
+        modelBuilder.Entity<TenantSignupRequest>(e =>
+        {
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => x.SubmittedAtUtc);
+            // 승인 전에는 어떤 Tenant/Site와도 연결이 없으므로 FK를 강제하지 않는다.
         });
     }
 }

@@ -14,6 +14,14 @@ public enum SiteStatus
     Cancelled
 }
 
+/// <summary>공개 가입 신청 페이지에서 들어온 요청의 검토 상태. Approved가 되기 전에는 Tenant가 만들어지지 않는다.</summary>
+public enum TenantSignupStatus
+{
+    Pending,
+    Approved,
+    Rejected
+}
+
 public enum DeviceType
 {
     Server,

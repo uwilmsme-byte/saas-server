@@ -32,6 +32,8 @@ public sealed class MetricsUpdaterWorker : BackgroundService
         "hubone_diagnostic_requests_pending_approval", "병원 승인 대기 중인 진단 요청 수.");
     private static readonly Gauge RemoteActionsPendingApproval = Metrics.CreateGauge(
         "hubone_remote_actions_pending_approval", "병원 승인 대기 중인 원격조치 요청 수.");
+    private static readonly Gauge SignupRequestsPendingApproval = Metrics.CreateGauge(
+        "hubone_signup_requests_pending_approval", "운영자 검토 대기 중인 가입 신청 수.");
 
     /// <summary>
     /// 정적 필드 초기화(gauge 등록)를 강제로 트리거한다. 이 워커 자체는 Testing 환경에서 돌지 않지만
@@ -53,6 +55,7 @@ public sealed class MetricsUpdaterWorker : BackgroundService
         _ = SupportAlertsUnacknowledged;
         _ = DiagnosticRequestsPendingApproval;
         _ = RemoteActionsPendingApproval;
+        _ = SignupRequestsPendingApproval;
     }
 
     private readonly IServiceScopeFactory _scopeFactory;
@@ -116,5 +119,7 @@ public sealed class MetricsUpdaterWorker : BackgroundService
             a.Status == RemoteActionStatus.Requested ||
             a.Status == RemoteActionStatus.DeliveredToDevice ||
             a.Status == RemoteActionStatus.AwaitingClinicApproval, ct));
+        SignupRequestsPendingApproval.Set(await db.TenantSignupRequests.CountAsync(
+            r => r.Status == TenantSignupStatus.Pending, ct));
     }
 }

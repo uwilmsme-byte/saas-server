@@ -151,6 +151,7 @@ public sealed class DashboardSummaryResponse
 
     public int PendingDiagnosticApprovalCount { get; set; }
     public int PendingRemoteActionApprovalCount { get; set; }
+    public int PendingSignupRequestCount { get; set; }
 
     public DateTime ServerTimeUtc { get; set; } = DateTime.UtcNow;
 }
