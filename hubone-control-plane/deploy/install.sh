@@ -4,12 +4,21 @@
 # 이미 실서비스 값으로 바뀐 비밀값(.env)은 절대 덮어쓰지 않는다.
 #
 # 사용법:
-#   ./deploy/install.sh                                   # Docker만 설치, HTTP(8080)로 노출
+#   ./deploy/install.sh                                   # Docker만 설치, 127.0.0.1:8080에만 노출
 #   ./deploy/install.sh --domain control-plane.example.com --email ops@example.com
 #                                                          # + nginx reverse proxy + Let's Encrypt TLS
+#                                                          #   (인바운드 80/443을 직접 받는 전통적인 방식)
+#   ./deploy/install.sh --cloudflare-tunnel-token <토큰> [--domain control-plane.example.com]
+#                                                          # + nginx(로컬 전용, certbot 없음) + Cloudflare Tunnel
+#                                                          #   (인바운드 포트를 전혀 열지 않고 외부 노출, TLS는
+#                                                          #    Cloudflare 엣지가 담당 — README "Cloudflare
+#                                                          #    Tunnel로 노출하기" 절 참고). --domain은 nginx
+#                                                          #    server_name 값으로만 쓰이고 생략 가능하다.
 #   ./deploy/install.sh --configure-ufw --domain ... --email ...
 #                                                          # + ufw 방화벽도 함께 설정 (OpenSSH+80/443만 허용)
 #   ./deploy/install.sh --timezone Asia/Tokyo             # 기본은 Asia/Seoul(한국시간)
+#
+# --cloudflare-tunnel-token이 있으면 --domain을 같이 줘도 certbot은 돌리지 않는다(Cloudflare가 TLS 담당).
 #
 # 이 스크립트는 리포지토리 루트(deploy/의 부모 디렉터리)를 기준으로 동작한다 —
 # 실행 위치가 아니라 스크립트 자신의 경로로 리포지토리를 찾는다.
@@ -27,6 +36,7 @@ COMPOSE_FILE="$REPO_DIR/deploy/docker-compose.yml"
 
 DOMAIN=""
 CERTBOT_EMAIL=""
+CLOUDFLARE_TUNNEL_TOKEN=""
 CONFIGURE_UFW=0
 SKIP_APT_UPGRADE=0
 TIMEZONE="Asia/Seoul"
@@ -35,11 +45,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --domain) DOMAIN="$2"; shift 2 ;;
     --email) CERTBOT_EMAIL="$2"; shift 2 ;;
+    --cloudflare-tunnel-token) CLOUDFLARE_TUNNEL_TOKEN="$2"; shift 2 ;;
     --configure-ufw) CONFIGURE_UFW=1; shift ;;
     --skip-apt-upgrade) SKIP_APT_UPGRADE=1; shift ;;
     --timezone) TIMEZONE="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,20p' "${BASH_SOURCE[0]}"
+      sed -n '2,23p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *) echo "[ERROR] Unknown option: $1" >&2; exit 1 ;;
@@ -52,6 +63,7 @@ warn() { echo -e "\033[1;33m[WARN] $*\033[0m" >&2; }
 if [[ $EUID -eq 0 ]]; then
   warn "root로 실행 중입니다. sudo 권한이 있는 일반 계정으로 실행하는 것을 권장합니다."
 fi
+
 
 # ── 1) 시스템 시간대 ──
 log "1/10 시스템 시간대 확인/설정 (${TIMEZONE})"
@@ -123,6 +135,18 @@ replace_if_still_placeholder() {
 
 replace_if_still_placeholder SERVER_TIMEZONE "Asia/Seoul" "$TIMEZONE"
 
+# CLOUDFLARE_TUNNEL_TOKEN은 "아직 값이 없을 때만" 채우는 게 아니라, --cloudflare-tunnel-token으로
+# 명시적으로 준 값이면 항상(재실행 시에도) 그 값으로 맞춘다 — 토큰을 회전시킬 때도 이 스크립트를
+# 그대로 다시 쓸 수 있게 하기 위함이다. 플래그를 안 줬으면 기존 .env 값을 그대로 둔다.
+if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
+  if grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=' "$ENV_FILE"; then
+    sed -i "s|^CLOUDFLARE_TUNNEL_TOKEN=.*|CLOUDFLARE_TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}|" "$ENV_FILE"
+  else
+    echo "CLOUDFLARE_TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}" >> "$ENV_FILE"
+  fi
+  echo "  - CLOUDFLARE_TUNNEL_TOKEN 설정됨"
+fi
+
 # ── 6) .NET SDK 확인/설치 (keygen 1회 실행용 — 이후 dotnet ef 등에도 재사용 가능) ──
 log "6/10 .NET SDK 확인/설치 (Ed25519 서명 키 생성용)"
 export PATH="$PATH:$HOME/.dotnet:$HOME/.dotnet/tools"
@@ -157,7 +181,15 @@ warn "Local Agent 설정에는 SEED가 아니라 PUBLIC KEY만 배포하세요 (
 # ── 8) 기동 ──
 log "8/10 docker compose 빌드 + 기동"
 cd "$REPO_DIR"
-$DOCKER_CMD compose --env-file deploy/.env -f "$COMPOSE_FILE" up -d --build
+
+COMPOSE_ARGS=(--env-file deploy/.env -f "$COMPOSE_FILE")
+# .env에 실제로 토큰이 들어있어야만 cloudflare 프로필을 켠다 — 플래그를 안 줘도 이전 실행에서
+# 이미 설정돼 있으면 계속 켜진 채로 재실행되게 하기 위함(idempotent).
+if grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' "$ENV_FILE"; then
+  COMPOSE_ARGS+=(--profile cloudflare)
+fi
+
+$DOCKER_CMD compose "${COMPOSE_ARGS[@]}" up -d --build
 
 log "API가 뜰 때까지 대기 중..."
 for i in $(seq 1 30); do
@@ -172,7 +204,17 @@ for i in $(seq 1 30); do
 done
 
 # ── 9) (선택) nginx + TLS ──
-if [[ -n "$DOMAIN" ]]; then
+if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
+  log "9/10 nginx(로컬 전용, TLS 없음) 설정 — TLS는 Cloudflare Tunnel이 담당"
+  sudo apt-get install -y nginx
+  sed "s/__DOMAIN__/${DOMAIN:-_}/g" "$REPO_DIR/deploy/nginx/hubone-control-plane.conf.template" \
+    | sudo tee "/etc/nginx/sites-available/hubone-control-plane" > /dev/null
+  sudo ln -sf "/etc/nginx/sites-available/hubone-control-plane" "/etc/nginx/sites-enabled/hubone-control-plane"
+  sudo nginx -t
+  sudo systemctl reload nginx
+  warn "Cloudflare Zero Trust 대시보드(Networks > Tunnels > 해당 터널 > Public Hostname)에서"
+  warn "  Service를 http://localhost:80 으로 지정해야 실제로 연결됩니다 — 이 스크립트가 대신 해줄 수 없습니다."
+elif [[ -n "$DOMAIN" ]]; then
   log "9/10 nginx 리버스 프록시 + Let's Encrypt TLS 설정 (도메인: $DOMAIN)"
   sudo apt-get install -y nginx certbot python3-certbot-nginx
   sed "s/__DOMAIN__/$DOMAIN/g" "$REPO_DIR/deploy/nginx/hubone-control-plane.conf.template" \
@@ -190,15 +232,21 @@ if [[ -n "$DOMAIN" ]]; then
   fi
   sudo certbot "${CERTBOT_ARGS[@]}"
 else
-  log "9/10 nginx/TLS 설정 건너뜀 (--domain <도메인> --email <이메일>로 활성화 가능)"
-  warn "지금 상태로는 API가 평문 HTTP(8080)로만 노출됩니다 — 운영에는 반드시 TLS 리버스 프록시가 필요합니다."
+  log "9/10 nginx/TLS 설정 건너뜀 (--domain <도메인> --email <이메일> 또는 --cloudflare-tunnel-token <토큰>으로 활성화 가능)"
+  warn "지금 상태로는 API가 127.0.0.1:8080에만 열려 있어 이 서버 밖에서는 접근할 수 없습니다."
 fi
 
 # ── 10) 요약 ──
 log "10/10 설치 완료"
 API_PORT_VALUE="$(grep -E '^API_PORT=' "$ENV_FILE" | cut -d= -f2 || echo 8080)"
 echo "-----------------------------------------------------------------"
-if [[ -n "$DOMAIN" ]]; then
+if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
+  HOST_LABEL="${DOMAIN:-<Cloudflare Public Hostname>}"
+  echo "  Swagger:     https://$HOST_LABEL/swagger"
+  echo "  운영 콘솔:    https://$HOST_LABEL/admin/"
+  echo "  Health:      https://$HOST_LABEL/health"
+  echo "  (Cloudflare 대시보드에서 Public Hostname → http://localhost:80 연결을 반드시 확인하세요)"
+elif [[ -n "$DOMAIN" ]]; then
   echo "  Swagger:     https://$DOMAIN/swagger"
   echo "  운영 콘솔:    https://$DOMAIN/admin/"
   echo "  Health:      https://$DOMAIN/health"

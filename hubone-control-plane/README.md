@@ -203,6 +203,87 @@ manifest 서명 키 두 쌍을 그 자리에서 생성해 `deploy/.env`에 정�
 설치가 끝나면 `deploy/backup-db.sh`를 `crontab`에 등록하는 것을 권장한다(스크립트가 crontab을 직접
 건드리지는 않는다 — 설치 스크립트 마지막 출력에 등록할 줄이 그대로 나온다).
 
+## Cloudflare Tunnel로 노출하기
+
+nginx+certbot(인바운드 80/443을 직접 받는 전통적인 방식) 대신, **인바운드 포트를 하나도 열지 않고**
+Cloudflare Tunnel로 외부에 노출하는 방법이다. `cloudflared`가 서버에서 Cloudflare로 아웃바운드
+연결만 만들고, TLS는 Cloudflare 엣지가 담당한다 — 공인 IP도, 방화벽 인바운드 규칙도 필요 없다.
+
+### 아키텍처
+
+```
+사용자 브라우저 --(HTTPS)--> Cloudflare 엣지 --(터널, 아웃바운드)--> cloudflared 컨테이너
+                                                                       (network_mode: host)
+                                                                            │
+                                                                            ▼
+                                                              nginx :80 (호스트, TLS 없음)
+                                                                   /metrics 차단, 대용량 body 허용
+                                                                            │
+                                                                            ▼
+                                                              api 컨테이너 127.0.0.1:8080
+```
+
+nginx를 굳이 계속 거치는 이유: `/metrics` 외부 차단과 진단 번들 업로드용 대용량 body 허용을
+이미 nginx 템플릿이 갖고 있어서(Cloudflare WAF 규칙으로 새로 만드는 대신) 그대로 재사용한다.
+`cloudflared`는 nginx 없이 `api` 컨테이너에 직접 붙을 수도 있지만, 그러면 이 두 보호장치를
+Cloudflare 쪽에서 따로 설정해야 한다.
+
+### 1) Cloudflare 쪽 설정 (Cloudflare Zero Trust 대시보드)
+
+1. **Networks → Tunnels → Create a tunnel** → 이름 지정 → **Docker** 선택
+2. 나오는 `docker run cloudflare/cloudflared:latest tunnel run --token <토큰>` 명령에서
+   `<토큰>` 부분만 복사해둔다(이 리포지토리는 그 토큰을 `docker compose`로 실행하는 쪽을 쓴다).
+3. **Public Hostname** 탭에서 도메인/서브도메인을 추가하고, **Service**를 `HTTP://localhost:80`으로
+   지정한다 — nginx가 듣는 포트다. (nginx 없이 직접 붙이려면 `HTTP://localhost:8080`.)
+
+### 2) 서버 쪽 설정
+
+**새 기기에 처음 설치하는 경우** — `install.sh`가 한 번에 처리한다:
+```bash
+./deploy/install.sh --cloudflare-tunnel-token <1번에서 받은 토큰> --domain control-plane.example.com
+```
+`--domain`은 nginx `server_name` 값으로만 쓰이고(요청 헤더 검증용), 생략해도 동작한다.
+certbot은 이 흐름에서 아예 실행되지 않는다(Cloudflare가 TLS를 담당하므로).
+
+**이미 nginx 없이 떠 있는 서버에 나중에 추가하는 경우** (기존 설치를 되돌릴 필요 없음):
+```bash
+git pull
+CLOUDFLARE_TUNNEL_TOKEN=<토큰> ; \
+  if grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=' deploy/.env; then \
+    sed -i "s|^CLOUDFLARE_TUNNEL_TOKEN=.*|CLOUDFLARE_TUNNEL_TOKEN=$CLOUDFLARE_TUNNEL_TOKEN|" deploy/.env; \
+  else \
+    echo "CLOUDFLARE_TUNNEL_TOKEN=$CLOUDFLARE_TUNNEL_TOKEN" >> deploy/.env; \
+  fi
+
+sudo apt-get install -y nginx
+sed "s/__DOMAIN__/_/g" deploy/nginx/hubone-control-plane.conf.template | \
+  sudo tee /etc/nginx/sites-available/hubone-control-plane > /dev/null
+sudo ln -sf /etc/nginx/sites-available/hubone-control-plane /etc/nginx/sites-enabled/hubone-control-plane
+sudo nginx -t && sudo systemctl reload nginx
+
+# api 포트 바인딩이 127.0.0.1로 바뀐 최신 docker-compose.yml을 반영하며 재기동 + cloudflared 기동
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml --profile cloudflare up -d --build
+```
+
+### 3) 확인
+
+```bash
+docker compose -f deploy/docker-compose.yml --profile cloudflare ps    # cloudflared도 running인지
+curl -s -o /dev/null -w "%{http_code}\n" https://<Public Hostname>/health
+curl -s -o /dev/null -w "%{http_code}\n" https://<Public Hostname>/metrics   # 403이어야 정상(외부 차단)
+```
+
+### 참고
+
+- `cloudflared` 서비스는 `docker-compose.yml`에 **profile("cloudflare")로 묶여 있어서** 평소
+  `docker compose up -d`로는 뜨지 않는다 — `--profile cloudflare`를 명시하거나 `install.sh`가
+  `.env`에 `CLOUDFLARE_TUNNEL_TOKEN`이 있을 때만 자동으로 붙여준다.
+- `api` 컨테이너의 포트 바인딩 기본값이 `127.0.0.1`로 바뀌었다(이전엔 `0.0.0.0`으로 인터넷에 그대로
+  노출됐었다 — nginx/cloudflared를 앞에 두는 걸 전제로 한 변경). 리버스 프록시 없이 로컬 개발용으로
+  8080을 직접 열어야 한다면 `deploy/.env`의 `API_BIND_ADDRESS=0.0.0.0`을 명시적으로 설정해야 한다.
+- 토큰을 회전(재발급)하고 싶으면 `install.sh --cloudflare-tunnel-token <새토큰>`을 그대로 다시
+  실행하면 된다(재실행해도 안전하게 설계됨 — 다른 값은 안 건드림).
+
 ## 서버 시간대
 
 `install.sh`가 호스트 시간대를 기본 **`Asia/Seoul`(KST)** 로 설정하고(`timedatectl set-timezone`,
