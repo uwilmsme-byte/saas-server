@@ -23,7 +23,11 @@ services:
     volumes:
       - hubone_control_plane_pgdata:/var/lib/postgresql/data
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # api 컨테이너는 도커 내부망(Host=postgres)으로 붙기 때문에 호스트 포트로 열려있을 필요가
+      # 없다. 기본을 127.0.0.1로 막는다 — pgAdmin 등으로 외부에서 직접 붙어야 하면 SSH 터널을
+      # 쓴다(ssh -L 5432:localhost:5432 user@server), deploy/.env에 POSTGRES_BIND_ADDRESS=0.0.0.0을
+      # 두는 건 정말 필요할 때만.
+      - "${POSTGRES_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hubone}"]
       interval: 5s
