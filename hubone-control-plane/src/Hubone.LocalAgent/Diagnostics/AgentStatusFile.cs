@@ -12,7 +12,13 @@ public sealed record AgentStatusSnapshot(
     string? LastEntitlementRefreshResult,
     DateTime? LastEntitlementRefreshAtUtc,
     string EvaluatedEntitlementStatus,
-    bool CoreLocalOperationsAvailable);
+    bool CoreLocalOperationsAvailable,
+    // 이용료 미납 등으로 구독이 끝나면(Subscription.EndsAtUtc), grace 기간이 지나야 실제로 기능이
+    // 꺼진다 — 그 사이(EvaluatedEntitlementStatus=="Grace")에 병원 쪽에 "곧 정지됩니다"를 미리
+    // 알릴 수 있도록 만료/정지 예정 시각을 같이 내려준다(2026-08-07 추가).
+    DateTime? PlanExpiresAtUtc,
+    DateTime? SuspendsAtUtc,
+    int? DaysUntilSuspension);
 
 public static class AgentStatusFileWriter
 {

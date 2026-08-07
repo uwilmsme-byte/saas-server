@@ -24,11 +24,12 @@ Views.tenantDetail = async function (container, params) {
     <div class="p-card">
       <div class="p-card-title">
         ${esc(detail.tenant.name)} ${statusPill(detail.tenant.status)}
-        <span style="font-size:12px;color:var(--c-sub);font-weight:400">플랜: ${esc(detail.activePlanCode || "-")} · 구독상태: ${esc(detail.subscriptionStatus || "-")} · 서버 ${detail.deviceCount}대</span>
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">플랜: ${esc(detail.activePlanCode || "-")} · 구독상태: ${esc(detail.subscriptionStatus || "-")}${detail.subscriptionEndsAtUtc ? ` · 종료: ${fmtDate(detail.subscriptionEndsAtUtc)}` : ""} · 서버 ${detail.deviceCount}대</span>
       </div>
     </div>
     <div class="p-nav" id="subnav" style="position:static;border-radius:var(--radius);border:1px solid var(--c-border);background:var(--c-surface);margin-bottom:12px">
       <a data-tab="sites" class="active">지점·병원서버</a>
+      <a data-tab="plan">플랜</a>
       <a data-tab="usage">사용량</a>
       <a data-tab="entitlements">기능(Entitlement)</a>
       <a data-tab="support">원격 지원</a>
@@ -48,6 +49,7 @@ Views.tenantDetail = async function (container, params) {
     const el = document.getElementById("tabContent");
     el.innerHTML = '<div class="p-loading">불러오는 중…</div>';
     if (tab === "sites") return renderSites(el, tenantId, detail);
+    if (tab === "plan") return renderPlanTab(el, tenantId, detail);
     if (tab === "usage") return renderUsage(el, tenantId);
     if (tab === "entitlements") return renderEntitlements(el, tenantId);
     if (tab === "support") return renderSupport(el, tenantId);
@@ -55,6 +57,53 @@ Views.tenantDetail = async function (container, params) {
 
   await renderTab("sites");
 };
+
+async function renderPlanTab(el, tenantId, detail) {
+  const plans = await apiFetch("/api/admin/plans?status=Active");
+
+  el.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">현재 플랜</div>
+      <div class="p-card-body">
+        <table class="p-table" style="margin-bottom:16px">
+          <tbody>
+            <tr><td style="width:140px;color:var(--c-sub)">플랜 코드</td><td>${esc(detail.activePlanCode || "-")}</td></tr>
+            <tr><td style="color:var(--c-sub)">구독 상태</td><td>${statusPill(detail.subscriptionStatus || "Unknown")}</td></tr>
+            <tr><td style="color:var(--c-sub)">종료(만료) 예정</td><td>${detail.subscriptionEndsAtUtc ? fmtDate(detail.subscriptionEndsAtUtc) : "없음(무기한)"}</td></tr>
+          </tbody>
+        </table>
+        <div class="p-form-row">
+          <label>플랜 변경/배정<select id="planSelect">
+            ${plans.map(p => `<option value="${esc(p.planCode)}">${esc(p.displayName)} (${esc(p.planCode)})${p.billingType === "TimeLimitedDemo" ? ` — 데모 ${p.demoDurationDays}일` : p.monthlyPriceKrw ? ` — 월 ${Number(p.monthlyPriceKrw).toLocaleString()}원` : " — 종량제"}</option>`).join("")}
+          </select></label>
+          <button class="p-btn p-btn-primary" id="assignPlanBtn" style="align-self:flex-end">배정</button>
+        </div>
+        ${plans.length === 0 ? '<p style="font-size:12px;color:var(--c-sub);margin-top:8px">활성화된 플랜이 없습니다. "요금 정책 &gt; 구독 플랜"에서 먼저 플랜을 만들고 활성화하세요.</p>' : ""}
+      </div>
+    </div>
+  `;
+
+  const btn = document.getElementById("assignPlanBtn");
+  if (btn) {
+    btn.addEventListener("click", async () => {
+      const planCode = document.getElementById("planSelect").value;
+      const plan = plans.find(p => p.planCode === planCode);
+      const msg = plan?.billingType === "TimeLimitedDemo"
+        ? `"${plan.displayName}" 플랜(${plan.demoDurationDays}일 후 자동 만료)을 배정할까요?`
+        : `"${plan?.displayName || planCode}" 플랜을 배정할까요?`;
+      if (!confirm(msg)) return;
+      try {
+        await apiFetch(`/api/admin/tenants/${tenantId}/subscription`, {
+          method: "POST", body: JSON.stringify({ planCode }),
+        });
+        showToast("플랜이 배정되었습니다.");
+        location.reload();
+      } catch (err) {
+        showError(el, err);
+      }
+    });
+  }
+}
 
 async function renderSites(el, tenantId, detail) {
   const devices = await apiFetch(`/api/admin/tenants/${tenantId}/devices`);
@@ -230,7 +279,7 @@ async function renderSupport(el, tenantId) {
         <tbody id="actionTableBody">
           ${remoteActions.map(a => `
             <tr>
-              <td>${esc(a.actionCode)}</td><td>${statusPill(a.status)}</td>
+              <td>${esc(REMOTE_ACTIONS.find(([c]) => c === a.actionCode)?.[1] || a.actionCode)}</td><td>${statusPill(a.status)}</td>
               <td>${fmtDate(a.requestedAtUtc)}</td>
               <td class="p-code" style="max-width:240px">${a.resultJson ? esc(a.resultJson) : "-"}</td>
               <td>${["Requested","DeliveredToDevice","AwaitingClinicApproval","Approved"].includes(a.status)

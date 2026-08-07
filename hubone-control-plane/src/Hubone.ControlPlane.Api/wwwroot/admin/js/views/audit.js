@@ -31,7 +31,7 @@ Views.audit = async function (container) {
             <tr>
               <td>${fmtDate(l.createdAtUtc)}</td>
               <td>${esc(l.actorType)}:${esc(l.actorId)}</td>
-              <td><code>${esc(l.action)}</code></td>
+              <td>${esc(auditActionLabel(l.action))}<br><code style="font-size:10px;color:var(--c-sub)">${esc(l.action)}</code></td>
               <td>${esc(l.targetType)}<br><span style="font-size:11px;color:var(--c-sub)">${esc(l.targetId)}</span></td>
               <td>${l.tenantId ? `<a href="#/tenants/${l.tenantId}">${esc(l.tenantId).slice(0, 8)}…</a>` : "-"}</td>
               <td>${l.deviceId ? esc(l.deviceId).slice(0, 8) + "…" : "-"}</td>

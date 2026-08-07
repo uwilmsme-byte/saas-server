@@ -33,6 +33,11 @@ public static class AuditActions
     public const string RateCardRetired = "usage.rate_card.retired";
     public const string UsageCatalogEntryCreated = "usage.catalog_entry.created";
     public const string UsageCatalogEntryUpdated = "usage.catalog_entry.updated";
+    public const string PlanCreated = "plan.created";
+    public const string PlanUpdated = "plan.updated";
+    public const string PlanActivated = "plan.activated";
+    public const string PlanRetired = "plan.retired";
+    public const string TenantSubscriptionChanged = "tenant.subscription.changed";
     public const string UsagePlanAllowanceChanged = "usage.plan_allowance.changed";
     public const string UsagePlanAllowanceDeleted = "usage.plan_allowance.deleted";
     public const string UsageEventPermanentlyRejected = "usage.event.permanently_rejected";

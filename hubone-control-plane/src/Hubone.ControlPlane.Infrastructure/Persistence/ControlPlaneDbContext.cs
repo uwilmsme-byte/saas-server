@@ -18,6 +18,7 @@ public class ControlPlaneDbContext : DbContext
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<EnrollmentToken> EnrollmentTokens => Set<EnrollmentToken>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<FeatureEntitlement> FeatureEntitlements => Set<FeatureEntitlement>();
     public DbSet<DeviceHeartbeat> DeviceHeartbeats => Set<DeviceHeartbeat>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
@@ -116,6 +117,14 @@ public class ControlPlaneDbContext : DbContext
         modelBuilder.Entity<UsageServiceCatalog>(e =>
         {
             e.HasIndex(x => x.ServiceCode).IsUnique();
+        });
+
+        modelBuilder.Entity<Plan>(e =>
+        {
+            e.Property(x => x.MonthlyPriceKrw).HasPrecision(18, 2);
+            e.Property(x => x.BillingType).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.PlanCode).IsUnique();
         });
 
         modelBuilder.Entity<UsagePlanAllowance>(e =>

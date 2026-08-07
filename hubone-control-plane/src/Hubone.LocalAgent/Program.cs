@@ -119,5 +119,6 @@ var app = builder.Build();
 
 app.MapLocalUsageEndpoints();
 app.MapLocalSupportEndpoints();
+app.MapLocalStatusEndpoints();
 
 app.Run();

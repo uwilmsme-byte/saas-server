@@ -223,6 +223,56 @@ public class AdminController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// 병원(Tenant)에 플랜을 배정/변경한다. 기존 구독을 수정하지 않고 새 Subscription 행을 추가한다 —
+    /// GetTenant가 "가장 최근에 만들어진 것"을 현재 구독으로 보는 기존 방식과 동일하게, 변경 이력이
+    /// 자연히 남는다. 배정하려는 PlanCode가 TimeLimitedDemo 플랜이면 Plan.DemoDurationDays로
+    /// EndsAtUtc를 서버가 자동 계산한다(클라이언트가 만료일을 직접 계산해서 보낼 필요 없음, 실수 방지).
+    /// </summary>
+    [HttpPost("tenants/{tenantId:guid}/subscription")]
+    public async Task<ActionResult<SubscriptionResponse>> AssignSubscription(
+        Guid tenantId, [FromBody] AssignTenantSubscriptionRequest request, CancellationToken ct)
+    {
+        var tenantExists = await _db.Tenants.AnyAsync(t => t.Id == tenantId, ct);
+        if (!tenantExists) return NotFound();
+        if (string.IsNullOrWhiteSpace(request.PlanCode)) return BadRequest("PlanCode is required.");
+
+        var plan = await _db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.PlanCode == request.PlanCode, ct);
+        if (plan is not null && plan.Status == Domain.PlanStatus.Retired)
+        {
+            return BadRequest("은퇴된 플랜은 새로 배정할 수 없습니다.");
+        }
+
+        var now = DateTime.UtcNow;
+        DateTime? endsAt = plan is { BillingType: Domain.PlanBillingType.TimeLimitedDemo, DemoDurationDays: not null }
+            ? now.AddDays(plan.DemoDurationDays!.Value)
+            : null;
+
+        var subscription = new Subscription
+        {
+            TenantId = tenantId,
+            PlanCode = request.PlanCode.Trim(),
+            Status = SubscriptionStatus.Active,
+            StartsAtUtc = now,
+            EndsAtUtc = endsAt,
+        };
+        _db.Subscriptions.Add(subscription);
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.LogAsync(ActorType.Admin, AdminActorId(), AuditActions.TenantSubscriptionChanged,
+            "Subscription", subscription.Id.ToString(), tenantId: tenantId, ct: ct);
+
+        return Ok(new SubscriptionResponse
+        {
+            Id = subscription.Id,
+            PlanCode = subscription.PlanCode,
+            Status = subscription.Status.ToString(),
+            StartsAtUtc = subscription.StartsAtUtc,
+            EndsAtUtc = subscription.EndsAtUtc,
+            GraceEndsAtUtc = subscription.GraceEndsAtUtc,
+        });
+    }
+
     [HttpGet("tenants/{tenantId:guid}/devices")]
     public async Task<ActionResult<List<DeviceSummaryResponse>>> ListDevices(Guid tenantId, CancellationToken ct)
     {

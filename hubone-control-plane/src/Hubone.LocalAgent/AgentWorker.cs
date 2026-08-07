@@ -193,12 +193,25 @@ public sealed class AgentWorker : BackgroundService
             var cached = _entitlementCacheStore.LoadVerified();
             var evaluatedStatus = "Unknown";
             var coreAvailable = true; // core.local_operations는 캐시 유무와 무관하게 항상 사용 가능해야 한다.
+            DateTime? planExpiresAtUtc = null;
+            DateTime? suspendsAtUtc = null;
+            int? daysUntilSuspension = null;
 
             if (cached is not null)
             {
-                var evaluation = EntitlementEvaluator.Evaluate(cached.Payload, TimeSpan.FromDays(_options.GracePeriodDays), DateTime.UtcNow);
+                var gracePeriod = TimeSpan.FromDays(_options.GracePeriodDays);
+                var evaluation = EntitlementEvaluator.Evaluate(cached.Payload, gracePeriod, DateTime.UtcNow);
                 evaluatedStatus = evaluation.Status.ToString();
                 coreAvailable = evaluation.EffectiveFeatures.GetValueOrDefault(FeatureCodes.CoreLocalOperations, true);
+
+                planExpiresAtUtc = cached.Payload.ExpiresAtUtc;
+                suspendsAtUtc = cached.Payload.ExpiresAtUtc + gracePeriod;
+                // Grace 상태일 때만 "며칠 후 정지"가 의미 있다 — Active면 아직 카운트다운이 아니고,
+                // Expired면 이미 정지된 뒤라 남은 일수가 아니라 "이미 지났다"는 게 맞다.
+                if (evaluation.Status == EvaluatedEntitlementStatus.Grace)
+                {
+                    daysUntilSuspension = Math.Max(0, (int)Math.Ceiling((suspendsAtUtc.Value - DateTime.UtcNow).TotalDays));
+                }
             }
 
             var now = DateTime.UtcNow;
@@ -211,7 +224,10 @@ public sealed class AgentWorker : BackgroundService
                 LastEntitlementRefreshResult: isEntitlement ? lastResult : null,
                 LastEntitlementRefreshAtUtc: isEntitlement ? now : null,
                 EvaluatedEntitlementStatus: evaluatedStatus,
-                CoreLocalOperationsAvailable: coreAvailable);
+                CoreLocalOperationsAvailable: coreAvailable,
+                PlanExpiresAtUtc: planExpiresAtUtc,
+                SuspendsAtUtc: suspendsAtUtc,
+                DaysUntilSuspension: daysUntilSuspension);
 
             AgentStatusFileWriter.Write(_options.StatusFilePath, snapshot);
         }

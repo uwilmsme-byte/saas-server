@@ -4,6 +4,7 @@ Views.pricing = async function (container) {
   container.innerHTML = `
     <div class="p-nav" id="pricingSubnav" style="position:static;border-radius:var(--radius);border:1px solid var(--c-border);background:var(--c-surface);margin-bottom:12px">
       <a data-tab="catalog" class="active">서비스 카탈로그</a>
+      <a data-tab="subplans">구독 플랜</a>
       <a data-tab="plans">플랜 기본값</a>
       <a data-tab="ratecards">Rate Card</a>
     </div>
@@ -17,19 +18,28 @@ Views.pricing = async function (container) {
     });
   });
 
+  // 서브탭도 dashboard.js와 같은 문제가 있었다 — #pricingTabContent는 탭이 바뀌어도 재사용되는
+  // 같은 엘리먼트라서, 이전 탭에서 시작된 fetch가 늦게 응답하면 이미 사라진 엘리먼트를 찾아
+  // addEventListener를 걸려다 null 에러가 났다(2026-08-07 발견). renderToken으로 "이 렌더가 아직
+  // 최신 탭인지"를 확인해서, 아니면 조용히 버린다.
+  let renderToken = 0;
   async function render(tab) {
+    const myToken = ++renderToken;
     const el = document.getElementById("pricingTabContent");
     el.innerHTML = '<div class="p-loading">불러오는 중…</div>';
-    if (tab === "catalog") return renderCatalog(el);
-    if (tab === "plans") return renderPlans(el);
-    if (tab === "ratecards") return renderRateCards(el);
+    const isCurrent = () => myToken === renderToken;
+    if (tab === "catalog") return renderCatalog(el, isCurrent);
+    if (tab === "subplans") return renderSubscriptionPlans(el, isCurrent);
+    if (tab === "plans") return renderPlans(el, isCurrent);
+    if (tab === "ratecards") return renderRateCards(el, isCurrent);
   }
   await render("catalog");
 };
 
 // ── 서비스 카탈로그 ──
-async function renderCatalog(el) {
+async function renderCatalog(el, isCurrent) {
   const entries = await apiFetch("/api/admin/usage-catalog");
+  if (isCurrent && !isCurrent()) return;
   el.innerHTML = `
     <div class="p-card">
       <div class="p-card-title">
@@ -151,9 +161,124 @@ function showEditCatalogForm(el, entry) {
   });
 }
 
+// ── 구독 플랜 (Plan 마스터 — 월 정액료/기간제 데모) ──
+async function renderSubscriptionPlans(el, isCurrent) {
+  const plans = await apiFetch("/api/admin/plans");
+  if (isCurrent && !isCurrent()) return;
+  el.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">
+        구독 플랜
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">정액제/종량제/월정액+종량제 하이브리드는 전부 "표준"으로 만들고 월 정액료로 구분합니다(0원=순수 종량제). 기간제 데모는 배정 시 자동 만료됩니다.</span>
+        <button class="p-btn p-btn-sm p-btn-primary" id="newPlanBtn">+ 새 플랜</button>
+      </div>
+      <table class="p-table">
+        <thead><tr><th>코드</th><th>표시 이름</th><th>유형</th><th>월 정액료</th><th>데모 기간</th><th>상태</th><th></th></tr></thead>
+        <tbody>
+          ${plans.map(p => `
+            <tr>
+              <td><code>${esc(p.planCode)}</code></td>
+              <td>${esc(p.displayName)}</td>
+              <td>${p.billingType === "TimeLimitedDemo" ? "기간제 데모" : "표준"}</td>
+              <td>${p.monthlyPriceKrw != null ? Number(p.monthlyPriceKrw).toLocaleString() + "원" : "0원(종량제)"}</td>
+              <td>${p.demoDurationDays != null ? p.demoDurationDays + "일" : "-"}</td>
+              <td>${statusPill(p.status)}</td>
+              <td>
+                <button class="p-btn p-btn-sm" data-edit="${p.planCode}">수정</button>
+                ${p.status === "Draft" ? `<button class="p-btn p-btn-sm p-btn-primary" data-activate="${p.planCode}">활성화</button>` : ""}
+                ${p.status === "Active" ? `<button class="p-btn p-btn-sm p-btn-danger" data-retire="${p.planCode}">은퇴</button>` : ""}
+              </td>
+            </tr>`).join("") || '<tr><td colspan="7" class="p-empty">등록된 플랜이 없습니다.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
+    <div id="planFormWrap"></div>
+  `;
+
+  document.getElementById("newPlanBtn").addEventListener("click", () => showPlanForm(el, null));
+  el.querySelectorAll("[data-edit]").forEach(btn => {
+    btn.addEventListener("click", () => showPlanForm(el, plans.find(p => p.planCode === btn.dataset.edit)));
+  });
+  el.querySelectorAll("[data-activate]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      await apiFetch(`/api/admin/plans/${encodeURIComponent(btn.dataset.activate)}/activate`, { method: "POST" });
+      showToast("활성화되었습니다.");
+      renderSubscriptionPlans(el);
+    });
+  });
+  el.querySelectorAll("[data-retire]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("이 플랜을 은퇴시킬까요? 이미 배정된 병원에는 영향 없고, 앞으로 새로 배정만 못 합니다.")) return;
+      await apiFetch(`/api/admin/plans/${encodeURIComponent(btn.dataset.retire)}/retire`, { method: "POST" });
+      showToast("은퇴되었습니다.");
+      renderSubscriptionPlans(el);
+    });
+  });
+}
+
+function showPlanForm(el, plan) {
+  const isNew = !plan;
+  const wrap = document.getElementById("planFormWrap");
+  wrap.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">${isNew ? "새 플랜" : `수정: ${esc(plan.planCode)}`}</div>
+      <div class="p-card-body">
+        <div class="p-form-row">
+          ${isNew ? `<label>플랜 코드<input id="pfCode" type="text" placeholder="예: basic"></label>` : ""}
+          <label>표시 이름<input id="pfName" type="text" value="${isNew ? "" : esc(plan.displayName)}" placeholder="예: 베이직"></label>
+          ${isNew ? `<label>유형<select id="pfType">
+            <option value="Standard">표준(정액/종량/하이브리드)</option>
+            <option value="TimeLimitedDemo">기간제 데모</option>
+          </select></label>` : ""}
+        </div>
+        <div class="p-form-row">
+          <label>월 정액료(원, 종량제면 0)<input id="pfPrice" type="number" step="1" value="${plan && plan.monthlyPriceKrw != null ? plan.monthlyPriceKrw : 0}" style="width:140px"></label>
+          <label>데모 기간(일, 기간제 데모만)<input id="pfDemoDays" type="number" step="1" value="${plan && plan.demoDurationDays != null ? plan.demoDurationDays : ""}" style="width:100px" ${!isNew && plan.billingType !== "TimeLimitedDemo" ? "disabled" : ""}></label>
+        </div>
+        <div class="p-form-row">
+          <label style="flex:1">설명<input id="pfDesc" type="text" value="${plan && plan.description ? esc(plan.description) : ""}"></label>
+          <label>정렬 순서<input id="pfSort" type="number" value="${plan ? plan.sortOrder : 0}" style="width:80px"></label>
+        </div>
+        <div class="p-form-row">
+          <button class="p-btn p-btn-primary" id="pfSaveBtn">${isNew ? "생성(Draft로 저장됨)" : "저장"}</button>
+          <button class="p-btn" id="pfCancelBtn">취소</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("pfCancelBtn").addEventListener("click", () => { wrap.innerHTML = ""; });
+  document.getElementById("pfSaveBtn").addEventListener("click", async () => {
+    const price = document.getElementById("pfPrice").value;
+    const demoDaysRaw = document.getElementById("pfDemoDays").value;
+    const body = {
+      displayName: document.getElementById("pfName").value.trim(),
+      monthlyPriceKrw: price === "" ? null : Number(price),
+      demoDurationDays: demoDaysRaw === "" ? null : Number(demoDaysRaw),
+      description: document.getElementById("pfDesc").value.trim() || null,
+      sortOrder: Number(document.getElementById("pfSort").value || 0),
+    };
+    try {
+      if (isNew) {
+        body.planCode = document.getElementById("pfCode").value.trim();
+        body.billingType = document.getElementById("pfType").value;
+        await apiFetch("/api/admin/plans", { method: "POST", body: JSON.stringify(body) });
+      } else {
+        await apiFetch(`/api/admin/plans/${encodeURIComponent(plan.planCode)}`, { method: "PUT", body: JSON.stringify(body) });
+      }
+      showToast(isNew ? "플랜이 생성되었습니다." : "저장되었습니다.");
+      wrap.innerHTML = "";
+      renderSubscriptionPlans(el);
+    } catch (err) {
+      showError(wrap, err);
+    }
+  });
+}
+
 // ── 플랜 기본값 ──
-async function renderPlans(el) {
+async function renderPlans(el, isCurrent) {
   const planCodes = await apiFetch("/api/admin/usage-plans/codes");
+  if (isCurrent && !isCurrent()) return;
   el.innerHTML = `
     <div class="p-card">
       <div class="p-card-title">플랜 기본 포함량</div>
@@ -230,9 +355,10 @@ async function loadPlan(el) {
 }
 
 // ── Rate Card ──
-async function renderRateCards(el) {
+async function renderRateCards(el, isCurrent) {
   const cards = await apiFetch("/api/admin/rate-cards");
   const catalog = await apiFetch("/api/admin/usage-catalog");
+  if (isCurrent && !isCurrent()) return;
   el.innerHTML = `
     <div class="p-card">
       <div class="p-card-title">
