@@ -25,6 +25,10 @@ builder.Logging.AddJsonConsole();
 builder.Services.AddSystemd();
 
 builder.Services.Configure<LocalAgentOptions>(builder.Configuration.GetSection(LocalAgentOptions.SectionName));
+// LocalAgentOptions를 IOptions<> 래핑 없이 직접 요구하는 생성자(UsageQueueStore 등)를 위해
+// 구체 타입도 컨테이너에 등록해둔다 — 안 해두면 "Unable to resolve service for type
+// 'LocalAgentOptions'"로 기동 자체가 실패한다(2026-08-07 실제 배포에서 발견).
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<LocalAgentOptions>>().Value);
 
 // "/local/usage/*"는 다른 로컬 프로세스(HUBONE 앱 등)만 호출할 수 있어야 한다 — loopback에만 바인딩한다.
 // 이 값을 0.0.0.0 등으로 바꾸는 것은 원격 명령 실행 통로를 여는 것과 같은 위험이므로 절대 금지.

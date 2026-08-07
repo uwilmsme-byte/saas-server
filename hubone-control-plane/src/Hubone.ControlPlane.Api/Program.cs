@@ -237,6 +237,10 @@ app.UseHttpsRedirection();
 // 4단계에서 추가한 운영 콘솔 정적 UI(wwwroot/admin/*.html/js/css). 인증은 화면 안의 API key
 // 입력 → 이후 모든 fetch에 헤더로 첨부하는 방식이라, 정적 파일 자체는 보호할 필요가 없다
 // (실제 데이터 접근은 어차피 Admin API key 없이는 전부 401).
+// UseDefaultFiles()가 없으면 /admin, /signup처럼 폴더 경로만 치고 들어왔을 때 자동으로
+// index.html을 찾아주지 않아 404가 난다(2026-08-07 실제 배포에서 발견) — /admin/index.html처럼
+// 파일명까지 직접 쳐야만 열리는 상태였다. UseStaticFiles() 앞에 와야 한다.
+app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.UseAuthentication();
