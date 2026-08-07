@@ -4,9 +4,10 @@ Views.pricing = async function (container) {
   container.innerHTML = `
     <div class="p-nav" id="pricingSubnav" style="position:static;border-radius:var(--radius);border:1px solid var(--c-border);background:var(--c-surface);margin-bottom:12px">
       <a data-tab="catalog" class="active">서비스 카탈로그</a>
-      <a data-tab="subplans">구독 플랜</a>
-      <a data-tab="plans">플랜 기본값</a>
-      <a data-tab="ratecards">Rate Card</a>
+      <a data-tab="products">상품</a>
+      <a data-tab="subplans">구독 플랜(구버전)</a>
+      <a data-tab="plans">플랜 기본 포함량</a>
+      <a data-tab="ratecards">가격표</a>
     </div>
     <div id="pricingTabContent"></div>
   `;
@@ -29,6 +30,7 @@ Views.pricing = async function (container) {
     el.innerHTML = '<div class="p-loading">불러오는 중…</div>';
     const isCurrent = () => myToken === renderToken;
     if (tab === "catalog") return renderCatalog(el, isCurrent);
+    if (tab === "products") return renderProducts(el, isCurrent);
     if (tab === "subplans") return renderSubscriptionPlans(el, isCurrent);
     if (tab === "plans") return renderPlans(el, isCurrent);
     if (tab === "ratecards") return renderRateCards(el, isCurrent);
@@ -56,12 +58,12 @@ async function renderCatalog(el, isCurrent) {
           <label><input id="catMetered" type="checkbox" checked style="width:auto"> 계량 대상</label>
           <label><input id="catEnabled" type="checkbox" checked style="width:auto"> 기본 활성</label>
           <label><input id="catOffline" type="checkbox" style="width:auto"> 오프라인 비상한도 지원</label>
-          <label>필요 Feature Entitlement<select id="catFeature"><option value="">(없음)</option></select></label>
+          <label>사용에 필요한 기능(Feature)<select id="catFeature"><option value="">(없음)</option></select></label>
           <button class="p-btn p-btn-primary" id="catCreateBtn" style="align-self:flex-end">추가</button>
         </div>
       </div>
       <table class="p-table">
-        <thead><tr><th>코드</th><th>이름</th><th>단위</th><th>계량</th><th>기본활성</th><th>오프라인허용</th><th>필요 Feature</th><th></th></tr></thead>
+        <thead><tr><th>코드</th><th>이름</th><th>단위</th><th>계량</th><th>기본활성</th><th>오프라인허용</th><th>사용에 필요한 기능</th><th></th></tr></thead>
         <tbody>
           ${entries.map(c => `
             <tr>
@@ -69,7 +71,7 @@ async function renderCatalog(el, isCurrent) {
               <td>${esc(c.displayName)}</td>
               <td>${esc(c.unit)}</td>
               <td>${c.isMetered ? "Y" : "N"}</td>
-              <td>${statusPill(c.defaultEnabled ? "Active" : "Suspended")}</td>
+              <td>${statusPill(c.defaultEnabled ? "Active" : "Suspended", { Active: "사용중", Suspended: "비활성" })}</td>
               <td>${c.supportsOfflineAllowance ? "Y" : "N"}</td>
               <td>${esc(c.requiredFeatureCode || "-")}</td>
               <td><button class="p-btn p-btn-sm" data-edit="${c.serviceCode}">수정</button></td>
@@ -122,7 +124,7 @@ function showEditCatalogForm(el, entry) {
         <label><input id="editMetered" type="checkbox" ${entry.isMetered ? "checked" : ""} style="width:auto"> 계량 대상</label>
         <label><input id="editEnabled" type="checkbox" ${entry.defaultEnabled ? "checked" : ""} style="width:auto"> 기본 활성</label>
         <label><input id="editOffline" type="checkbox" ${entry.supportsOfflineAllowance ? "checked" : ""} style="width:auto"> 오프라인 비상한도 지원</label>
-        <label>필요 Feature<select id="editFeature"><option value="">(없음)</option></select></label>
+        <label>사용에 필요한 기능<select id="editFeature"><option value="">(없음)</option></select></label>
       </div>
       <div class="p-form-row">
         <button class="p-btn p-btn-primary" id="editSaveBtn">저장</button>
@@ -161,6 +163,129 @@ function showEditCatalogForm(el, entry) {
   });
 }
 
+// ── 상품 (ProductCatalogItem — 5단계 계약/청구에서 쓰는 "팔 수 있는 것" 목록) ──
+async function renderProducts(el, isCurrent) {
+  const products = await apiFetch("/api/admin/products");
+  if (isCurrent && !isCurrent()) return;
+  el.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">
+        상품
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">계약(병원 상세 &gt; "계약·청구" 탭)에 담을 수 있는 일회성/정기구독/종량제 상품 목록입니다. 가격은 여기가 아니라 "가격표" 탭에서 정합니다.</span>
+        <button class="p-btn p-btn-sm p-btn-primary" id="newProductBtn">+ 새 상품</button>
+      </div>
+      <table class="p-table">
+        <thead><tr><th>상품 코드</th><th>표시 이름</th><th>과금 방식</th><th>단위</th><th>연결된 서비스</th><th>상태</th><th></th></tr></thead>
+        <tbody>
+          ${products.map(p => `
+            <tr>
+              <td><code>${esc(p.productCode)}</code></td>
+              <td>${esc(p.displayName)}</td>
+              <td>${esc(labelOf(PRODUCT_TYPE_LABELS, p.productType))}</td>
+              <td>${esc(labelOf(BILLING_UNIT_LABELS, p.billingUnit))}</td>
+              <td>${esc(p.serviceCode || "-")}</td>
+              <td>${p.isActive ? statusPill("Active", { Active: "사용중" }) : statusPill("Suspended", { Suspended: "비활성" })}</td>
+              <td><button class="p-btn p-btn-sm" data-edit="${p.id}">수정</button></td>
+            </tr>`).join("") || '<tr><td colspan="7" class="p-empty">등록된 상품이 없습니다.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
+    <div id="productFormWrap"></div>
+  `;
+
+  document.getElementById("newProductBtn").addEventListener("click", () => showNewProductForm(el));
+  el.querySelectorAll("[data-edit]").forEach(btn => {
+    btn.addEventListener("click", () => showEditProductForm(el, products.find(p => p.id === btn.dataset.edit)));
+  });
+}
+
+function showNewProductForm(el) {
+  const wrap = document.getElementById("productFormWrap");
+  wrap.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">새 상품</div>
+      <div class="p-card-body">
+        <div class="p-form-row">
+          <label>상품 코드<input id="npCode" type="text" placeholder="예: hubone.multilingual.option"></label>
+          <label>표시 이름<input id="npName" type="text" placeholder="예: 외국어 자동응대 옵션"></label>
+        </div>
+        <div class="p-form-row">
+          <label>과금 방식<select id="npType">
+            <option value="Recurring">정기구독 (매달/매년 반복 청구)</option>
+            <option value="OneTime">일회성 (한 번만 청구)</option>
+            <option value="Metered">종량제 (사용량 원장 기준 청구)</option>
+          </select></label>
+          <label>단위<select id="npUnit">
+            <option value="Month">월</option><option value="Year">년</option><option value="Each">건</option>
+            <option value="Seconds">초</option><option value="Tokens">토큰</option><option value="Messages">건(메시지)</option>
+          </select></label>
+          <label>연결된 서비스(종량제만)<input id="npServiceCode" type="text" placeholder="예: ai.stt.seconds (없으면 비워둠)"></label>
+        </div>
+        <div class="p-form-row">
+          <button class="p-btn p-btn-primary" id="npSaveBtn">생성</button>
+          <button class="p-btn" id="npCancelBtn">취소</button>
+        </div>
+      </div>
+    </div>`;
+
+  document.getElementById("npCancelBtn").addEventListener("click", () => { wrap.innerHTML = ""; });
+  document.getElementById("npSaveBtn").addEventListener("click", async () => {
+    try {
+      await apiFetch("/api/admin/products", {
+        method: "POST",
+        body: JSON.stringify({
+          productCode: document.getElementById("npCode").value.trim(),
+          displayName: document.getElementById("npName").value.trim(),
+          productType: document.getElementById("npType").value,
+          billingUnit: document.getElementById("npUnit").value,
+          serviceCode: document.getElementById("npServiceCode").value.trim() || null,
+        }),
+      });
+      showToast("상품이 생성되었습니다.");
+      wrap.innerHTML = "";
+      renderProducts(el);
+    } catch (err) {
+      showError(wrap, err);
+    }
+  });
+}
+
+function showEditProductForm(el, product) {
+  const wrap = document.getElementById("productFormWrap");
+  wrap.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">수정: ${esc(product.productCode)}</div>
+      <div class="p-card-body">
+        <div class="p-form-row">
+          <label>표시 이름<input id="epName" type="text" value="${esc(product.displayName)}"></label>
+          <label><input id="epActive" type="checkbox" ${product.isActive ? "checked" : ""} style="width:auto"> 사용중(신규 계약에 노출)</label>
+        </div>
+        <div class="p-form-row">
+          <button class="p-btn p-btn-primary" id="epSaveBtn">저장</button>
+          <button class="p-btn" id="epCancelBtn">취소</button>
+        </div>
+      </div>
+    </div>`;
+
+  document.getElementById("epCancelBtn").addEventListener("click", () => { wrap.innerHTML = ""; });
+  document.getElementById("epSaveBtn").addEventListener("click", async () => {
+    try {
+      await apiFetch(`/api/admin/products/${product.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          displayName: document.getElementById("epName").value.trim(),
+          isActive: document.getElementById("epActive").checked,
+        }),
+      });
+      showToast("저장되었습니다.");
+      wrap.innerHTML = "";
+      renderProducts(el);
+    } catch (err) {
+      showError(wrap, err);
+    }
+  });
+}
+
 // ── 구독 플랜 (Plan 마스터 — 월 정액료/기간제 데모) ──
 async function renderSubscriptionPlans(el, isCurrent) {
   const plans = await apiFetch("/api/admin/plans");
@@ -182,7 +307,7 @@ async function renderSubscriptionPlans(el, isCurrent) {
               <td>${p.billingType === "TimeLimitedDemo" ? "기간제 데모" : "표준"}</td>
               <td>${p.monthlyPriceKrw != null ? Number(p.monthlyPriceKrw).toLocaleString() + "원" : "0원(종량제)"}</td>
               <td>${p.demoDurationDays != null ? p.demoDurationDays + "일" : "-"}</td>
-              <td>${statusPill(p.status)}</td>
+              <td>${statusPill(p.status, RATE_CARD_STATUS_LABELS)}</td>
               <td>
                 <button class="p-btn p-btn-sm" data-edit="${p.planCode}">수정</button>
                 ${p.status === "Draft" ? `<button class="p-btn p-btn-sm p-btn-primary" data-activate="${p.planCode}">활성화</button>` : ""}
@@ -354,17 +479,20 @@ async function loadPlan(el) {
   });
 }
 
-// ── Rate Card ──
+// ── 가격표 (RateCard — 종량 서비스 단가 + 상품(정기구독/일회성) 단가를 함께 담는다) ──
+const RATE_CARD_STATUS_LABELS = { Draft: "초안", Active: "적용중", Retired: "은퇴됨" };
+
 async function renderRateCards(el, isCurrent) {
   const cards = await apiFetch("/api/admin/rate-cards");
   const catalog = await apiFetch("/api/admin/usage-catalog");
+  const products = await apiFetch("/api/admin/products?activeOnly=true");
   if (isCurrent && !isCurrent()) return;
   el.innerHTML = `
     <div class="p-card">
       <div class="p-card-title">
-        Rate Card
-        <span style="font-size:12px;color:var(--c-sub);font-weight:400">실제 청구가 아니라 "추정 비용" 표시용입니다.</span>
-        <button class="p-btn p-btn-sm p-btn-primary" id="newRateCardBtn">+ 새 Rate Card</button>
+        가격표
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">병원과의 계약("계약·청구" 탭)이 실제 청구에 사용하는 단가표입니다. 한 번에 하나만 "적용중" 상태가 됩니다.</span>
+        <button class="p-btn p-btn-sm p-btn-primary" id="newRateCardBtn">+ 새 가격표</button>
       </div>
       <table class="p-table">
         <thead><tr><th>버전</th><th>상태</th><th>적용 시작</th><th>항목 수</th><th>생성일</th><th></th></tr></thead>
@@ -372,34 +500,34 @@ async function renderRateCards(el, isCurrent) {
           ${cards.map(c => `
             <tr>
               <td>${esc(c.version)}</td>
-              <td>${statusPill(c.status)}</td>
+              <td>${statusPill(c.status, RATE_CARD_STATUS_LABELS)}</td>
               <td>${fmtDate(c.effectiveFromUtc)}</td>
               <td>${c.items.length}</td>
               <td>${fmtDate(c.createdAtUtc)}</td>
               <td>
-                ${c.status === "Draft" ? `<button class="p-btn p-btn-sm p-btn-primary" data-activate="${c.id}">발행</button>` : ""}
+                ${c.status === "Draft" ? `<button class="p-btn p-btn-sm p-btn-primary" data-activate="${c.id}">적용(발행)</button>` : ""}
                 ${c.status === "Active" ? `<button class="p-btn p-btn-sm p-btn-danger" data-retire="${c.id}">은퇴</button>` : ""}
                 <button class="p-btn p-btn-sm" data-view="${c.id}">항목 보기</button>
               </td>
-            </tr>`).join("") || '<tr><td colspan="6" class="p-empty">Rate Card가 없습니다.</td></tr>'}
+            </tr>`).join("") || '<tr><td colspan="6" class="p-empty">등록된 가격표가 없습니다.</td></tr>'}
         </tbody>
       </table>
     </div>
     <div id="rateCardDetail"></div>
   `;
 
-  document.getElementById("newRateCardBtn").addEventListener("click", () => showNewRateCardForm(el, catalog));
+  document.getElementById("newRateCardBtn").addEventListener("click", () => showNewRateCardForm(el, catalog, products));
 
   el.querySelectorAll("[data-activate]").forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (!confirm("이 Rate Card를 발행할까요? 기존에 Active였던 카드는 자동으로 은퇴 처리됩니다.")) return;
+      if (!confirm("이 가격표를 적용할까요? 기존에 적용중이던 가격표는 자동으로 은퇴 처리됩니다.")) return;
       await apiFetch(`/api/admin/rate-cards/${btn.dataset.activate}/activate`, { method: "POST" });
       renderRateCards(el);
     });
   });
   el.querySelectorAll("[data-retire]").forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (!confirm("이 Rate Card를 은퇴시킬까요?")) return;
+      if (!confirm("이 가격표를 은퇴시킬까요?")) return;
       await apiFetch(`/api/admin/rate-cards/${btn.dataset.retire}/retire`, { method: "POST" });
       renderRateCards(el);
     });
@@ -411,9 +539,16 @@ async function renderRateCards(el, isCurrent) {
         <div class="p-card">
           <div class="p-card-title">${esc(card.version)} 항목</div>
           <table class="p-table">
-            <thead><tr><th>서비스</th><th>단가</th><th>통화</th><th>최소 과금 수량</th><th>반올림 규칙</th></tr></thead>
+            <thead><tr><th>대상</th><th>단가(공급가)</th><th>부가세율</th><th>단위</th><th>포함량</th><th>초과단가</th></tr></thead>
             <tbody>
-              ${card.items.map(i => `<tr><td>${esc(i.serviceCode)}</td><td>${i.unitPrice}</td><td>${esc(i.currency)}</td><td>${i.minimumBillableQuantity ?? "-"}</td><td>${esc(i.roundingRule)}</td></tr>`).join("")}
+              ${card.items.map(i => `<tr>
+                <td>${esc(i.serviceCode || i.productCode || "-")}</td>
+                <td>${Number(i.unitPrice).toLocaleString()} ${esc(i.currency)}</td>
+                <td>${(Number(i.vatRate) * 100).toFixed(0)}%</td>
+                <td>${esc(labelOf(BILLING_UNIT_LABELS, i.billingUnit))}</td>
+                <td>${i.includedQuantity ?? "-"}</td>
+                <td>${i.overageUnitPrice ?? "(기본 단가와 동일)"}</td>
+              </tr>`).join("")}
             </tbody>
           </table>
         </div>`;
@@ -421,28 +556,41 @@ async function renderRateCards(el, isCurrent) {
   });
 }
 
-function showNewRateCardForm(el, catalog) {
+function showNewRateCardForm(el, catalog, products) {
   const wrap = document.createElement("div");
   wrap.className = "p-card";
   wrap.innerHTML = `
-    <div class="p-card-title">새 Rate Card (Draft로 생성됨)</div>
+    <div class="p-card-title">새 가격표 (초안으로 생성됨 — 검토 후 "적용"을 눌러야 실제로 쓰입니다)</div>
     <div class="p-card-body">
       <div class="p-form-row">
         <label>버전 이름<input id="rcVersion" type="text" placeholder="예: 2026.09-v1"></label>
       </div>
+      <p style="font-size:12px;color:var(--c-sub);margin:4px 0">종량 서비스 단가 (0원인 항목은 이 가격표에 포함하지 않습니다)</p>
       <table class="p-table">
-        <thead><tr><th>서비스</th><th>단가</th><th>통화</th></tr></thead>
+        <thead><tr><th>서비스</th><th>단가(공급가)</th><th>부가세율</th></tr></thead>
         <tbody>
           ${catalog.map(c => `
             <tr data-service="${c.serviceCode}">
               <td>${esc(c.serviceCode)}<br><span style="font-size:11px;color:var(--c-sub)">${esc(c.unit)}</span></td>
               <td><input type="number" step="0.0001" class="rc-price" value="0" style="width:120px"></td>
-              <td><input type="text" class="rc-currency" value="KRW" style="width:60px"></td>
+              <td><input type="number" step="0.01" class="rc-vat" value="0.10" style="width:70px"></td>
             </tr>`).join("")}
         </tbody>
       </table>
+      <p style="font-size:12px;color:var(--c-sub);margin:12px 0 4px">상품(정기구독/일회성) 단가</p>
+      <table class="p-table">
+        <thead><tr><th>상품</th><th>단가(공급가)</th><th>부가세율</th></tr></thead>
+        <tbody>
+          ${products.map(p => `
+            <tr data-product="${p.productCode}">
+              <td>${esc(p.displayName)}<br><span style="font-size:11px;color:var(--c-sub)">${esc(p.productCode)} · ${esc(labelOf(BILLING_UNIT_LABELS, p.billingUnit))}</span></td>
+              <td><input type="number" step="1" class="rc-price" value="0" style="width:120px"></td>
+              <td><input type="number" step="0.01" class="rc-vat" value="0.10" style="width:70px"></td>
+            </tr>`).join("") || '<tr><td colspan="3" class="p-empty">등록된 상품이 없습니다. "상품" 탭에서 먼저 만드세요.</td></tr>'}
+        </tbody>
+      </table>
       <div class="p-form-row">
-        <button class="p-btn p-btn-primary" id="rcSaveBtn">Draft 생성</button>
+        <button class="p-btn p-btn-primary" id="rcSaveBtn">초안 생성</button>
         <button class="p-btn" id="rcCancelBtn">취소</button>
       </div>
     </div>
@@ -453,17 +601,27 @@ function showNewRateCardForm(el, catalog) {
   wrap.querySelector("#rcSaveBtn").addEventListener("click", async () => {
     const version = wrap.querySelector("#rcVersion").value.trim();
     if (!version) { alert("버전 이름을 입력하세요."); return; }
-    const items = [...wrap.querySelectorAll("tr[data-service]")]
+    const serviceItems = [...wrap.querySelectorAll("tr[data-service]")]
       .map(tr => ({
         serviceCode: tr.dataset.service,
         unitPrice: parseFloat(tr.querySelector(".rc-price").value || "0"),
-        currency: tr.querySelector(".rc-currency").value.trim() || "KRW",
+        vatRate: parseFloat(tr.querySelector(".rc-vat").value || "0.1"),
+        currency: "KRW",
       }))
       .filter(i => i.unitPrice > 0);
+    const productItems = [...wrap.querySelectorAll("tr[data-product]")]
+      .map(tr => ({
+        productCode: tr.dataset.product,
+        unitPrice: parseFloat(tr.querySelector(".rc-price").value || "0"),
+        vatRate: parseFloat(tr.querySelector(".rc-vat").value || "0.1"),
+        currency: "KRW",
+      }))
+      .filter(i => i.unitPrice > 0);
+    const items = [...serviceItems, ...productItems];
     if (items.length === 0) { alert("단가가 0보다 큰 항목이 최소 1개 필요합니다."); return; }
     try {
       await apiFetch("/api/admin/rate-cards", { method: "POST", body: JSON.stringify({ version, items }) });
-      showToast("Draft Rate Card가 생성되었습니다.");
+      showToast("가격표 초안이 생성되었습니다.");
       renderRateCards(el);
     } catch (err) {
       showError(wrap, err);

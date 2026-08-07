@@ -36,17 +36,38 @@ function fmtBytes(n) {
   return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)}${units[i]}`;
 }
 
-function statusPill(status) {
-  const map = {
-    Active: "pill-active", Pending: "pill-pending", Revoked: "pill-revoked", Suspended: "pill-suspended",
-    Healthy: "pill-healthy", Warning: "pill-warning", Critical: "pill-critical", Unknown: "pill-unknown",
-    Requested: "pill-pending", DeliveredToDevice: "pill-pending", AwaitingClinicApproval: "pill-warning",
-    Approved: "pill-healthy", Rejected: "pill-revoked", Collecting: "pill-pending", Uploading: "pill-pending",
-    Executing: "pill-pending", Completed: "pill-healthy", Expired: "pill-suspended", Failed: "pill-critical",
-    Cancelled: "pill-suspended", Available: "pill-healthy", Deleted: "pill-suspended",
-  };
-  const cls = map[status] || "pill-unknown";
-  return `<span class="pill ${cls}">${esc(status || "-")}</span>`;
+const STATUS_PILL_CLASS = {
+  Active: "pill-active", Pending: "pill-pending", Revoked: "pill-revoked", Suspended: "pill-suspended",
+  Healthy: "pill-healthy", Warning: "pill-warning", Critical: "pill-critical", Unknown: "pill-unknown",
+  Requested: "pill-pending", DeliveredToDevice: "pill-pending", AwaitingClinicApproval: "pill-warning",
+  Approved: "pill-healthy", Rejected: "pill-revoked", Collecting: "pill-pending", Uploading: "pill-pending",
+  Executing: "pill-pending", Completed: "pill-healthy", Expired: "pill-suspended", Failed: "pill-critical",
+  Cancelled: "pill-suspended", Available: "pill-healthy", Deleted: "pill-suspended",
+  Draft: "pill-pending", Retired: "pill-suspended", Ended: "pill-suspended",
+  ReadyForReview: "pill-pending", Issued: "pill-healthy", PartiallyPaid: "pill-warning",
+  Paid: "pill-healthy", Overdue: "pill-critical", Voided: "pill-suspended", WrittenOff: "pill-suspended",
+};
+
+// 화면 전체가 공유하는 기본 한글 라벨. 같은 영어 단어(Active 등)라도 도메인마다 뜻이 달라질 수 있어,
+// 꼭 필요한 곳(계약/청구 상태 등)에는 statusPill(status, 커스텀맵)로 지역 오버라이드를 준다.
+const COMMON_STATUS_LABELS = {
+  Active: "활성", Pending: "대기중", Revoked: "회수됨", Suspended: "정지됨",
+  Healthy: "정상", Warning: "경고", Critical: "위험", Unknown: "알 수 없음",
+  Requested: "요청됨", DeliveredToDevice: "전달됨", AwaitingClinicApproval: "병원 승인 대기",
+  Approved: "승인됨", Rejected: "거부됨", Collecting: "수집중", Uploading: "업로드중",
+  Executing: "실행중", Completed: "완료됨", Expired: "만료됨", Failed: "실패",
+  Cancelled: "취소됨", Available: "사용가능", Deleted: "삭제됨", Draft: "초안", Retired: "은퇴됨",
+};
+
+/**
+ * 상태 뱃지. labels를 주면 그 도메인 전용 한글 라벨을 우선 쓰고(COMMON_STATUS_LABELS로 보강),
+ * 없으면 공용 라벨만 쓴다 — 어느 쪽에도 없는 새 상태값은 원문 그대로 노출해 최소한 깨지지는 않는다.
+ * 원문 영어 상태값은 title(마우스 오버)로 항상 확인할 수 있다.
+ */
+function statusPill(status, labels) {
+  const cls = STATUS_PILL_CLASS[status] || "pill-unknown";
+  const text = (labels && labels[status]) || COMMON_STATUS_LABELS[status] || status || "-";
+  return `<span class="pill ${cls}" title="${esc(status || "")}">${esc(text)}</span>`;
 }
 
 function showToast(message) {
@@ -126,7 +147,57 @@ const AUDIT_ACTION_LABELS = {
   "tenant_signup_request.submitted": "가입 신청 접수됨",
   "tenant_signup_request.approved": "가입 신청 승인됨",
   "tenant_signup_request.rejected": "가입 신청 거부됨",
+
+  "billing.product.created": "상품 생성됨",
+  "billing.product.updated": "상품 수정됨",
+  "billing.contract.created": "계약 생성됨",
+  "billing.contract.updated": "계약 수정됨",
+  "billing.contract.activated": "계약 활성화됨",
+  "billing.contract.ended": "계약 종료됨",
+  "billing.contract.cancelled": "계약 취소됨",
+  "billing.contract.subscription_features_restricted": "구독 기능 제한됨(미납)",
+  "billing.contract.subscription_features_restored": "구독 기능 제한 해제됨",
+  "billing.period.generated": "청구 주기 생성됨",
+  "billing.invoice.draft_created": "청구서 초안 생성됨",
+  "billing.invoice.recalculated": "청구서 재계산됨",
+  "billing.invoice.submitted_for_review": "청구서 검토 요청됨",
+  "billing.invoice.issued": "청구서 발행됨",
+  "billing.invoice.voided": "청구서 취소됨",
+  "billing.payment.recorded": "입금 기록됨",
+  "billing.adjustment.created": "요금 조정 등록됨",
 };
+
+// ── 5단계(구독·과금·청구) 전용 라벨. Status는 statusPill()의 두 번째 인자로 넘긴다. ──
+
+const CONTRACT_STATUS_LABELS = {
+  Draft: "초안", Active: "진행중", Suspended: "일시중지", Ended: "종료됨", Cancelled: "취소됨",
+};
+
+const INVOICE_STATUS_LABELS = {
+  Draft: "초안", ReadyForReview: "검토 대기", Issued: "발행됨", PartiallyPaid: "부분 납부",
+  Paid: "완납", Overdue: "연체", Voided: "취소됨", WrittenOff: "탕감 처리됨",
+};
+
+const BILLING_PERIOD_STATUS_LABELS = {
+  Open: "대기중", Calculating: "계산중", Draft: "초안(미발행)", Finalized: "확정됨", Voided: "취소됨",
+};
+
+const PRODUCT_TYPE_LABELS = { OneTime: "일회성", Recurring: "정기구독", Metered: "종량제" };
+const CONTRACT_LINE_BILLING_TYPE_LABELS = PRODUCT_TYPE_LABELS;
+const BILLING_CYCLE_LABELS = { Monthly: "매월", Quarterly: "분기(3개월)", Yearly: "매년" };
+const BILLING_UNIT_LABELS = {
+  Month: "월", Year: "년", Each: "건", Seconds: "초", Tokens: "토큰", Messages: "건(메시지)",
+};
+const DISCOUNT_TYPE_LABELS = { None: "없음", FixedAmount: "정액 할인", Percentage: "정률(%) 할인" };
+const PAYMENT_METHOD_LABELS = { BankTransfer: "계좌이체", CardManual: "카드(수동 확인)", Cash: "현금", Other: "기타" };
+const ADJUSTMENT_TYPE_LABELS = {
+  Credit: "감액(크레딧)", Debit: "증액(데빗)", Waiver: "탕감(전액 면제)", RefundPending: "환불 예정(기록용)",
+};
+const ENTITLEMENT_SOURCE_LABELS = { Plan: "플랜 기본값", Beta: "베타 특별 설정", ManualOverride: "운영자 수동 변경" };
+
+function labelOf(map, value) {
+  return (map && map[value]) || value || "-";
+}
 
 function auditActionLabel(action) {
   return AUDIT_ACTION_LABELS[action] || action;

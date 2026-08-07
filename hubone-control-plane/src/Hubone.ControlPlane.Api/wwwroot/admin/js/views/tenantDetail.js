@@ -29,9 +29,10 @@ Views.tenantDetail = async function (container, params) {
     </div>
     <div class="p-nav" id="subnav" style="position:static;border-radius:var(--radius);border:1px solid var(--c-border);background:var(--c-surface);margin-bottom:12px">
       <a data-tab="sites" class="active">지점·병원서버</a>
-      <a data-tab="plan">플랜</a>
+      <a data-tab="billing">계약·청구</a>
+      <a data-tab="plan">플랜(구버전)</a>
       <a data-tab="usage">사용량</a>
-      <a data-tab="entitlements">기능(Entitlement)</a>
+      <a data-tab="entitlements">기능 권한</a>
       <a data-tab="support">원격 지원</a>
     </div>
     <div id="tabContent"></div>
@@ -49,6 +50,7 @@ Views.tenantDetail = async function (container, params) {
     const el = document.getElementById("tabContent");
     el.innerHTML = '<div class="p-loading">불러오는 중…</div>';
     if (tab === "sites") return renderSites(el, tenantId, detail);
+    if (tab === "billing") return Views.tenantBilling(el, tenantId);
     if (tab === "plan") return renderPlanTab(el, tenantId, detail);
     if (tab === "usage") return renderUsage(el, tenantId);
     if (tab === "entitlements") return renderEntitlements(el, tenantId);
@@ -63,7 +65,10 @@ async function renderPlanTab(el, tenantId, detail) {
 
   el.innerHTML = `
     <div class="p-card">
-      <div class="p-card-title">현재 플랜</div>
+      <div class="p-card-title">
+        현재 플랜
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">간단한 월정액 배정용 구버전 화면입니다. 실제 계약 기간·할인·청구서는 "계약·청구" 탭에서 관리하세요.</span>
+      </div>
       <div class="p-card-body">
         <table class="p-table" style="margin-bottom:16px">
           <tbody>
@@ -143,6 +148,8 @@ async function renderSites(el, tenantId, detail) {
         </tbody>
       </table>
     </div>
+
+    <div id="updateSummaryWrap"></div>
   `;
 
   document.getElementById("newSiteBtn").addEventListener("click", async () => {
@@ -163,6 +170,58 @@ async function renderSites(el, tenantId, detail) {
   el.querySelectorAll("tr[data-device]").forEach(tr => {
     tr.addEventListener("click", () => { location.hash = `#/tenants/${tenantId}/devices/${tr.dataset.device}`; });
   });
+
+  await renderUpdateSummary(document.getElementById("updateSummaryWrap"), tenantId, devices);
+}
+
+const UPDATE_ATTEMPT_STATUS_LABELS = {
+  Pending: "대기중", Downloading: "다운로드중", Downloaded: "다운로드완료", WaitingForWindow: "점검시간대기중",
+  WaitingForNoActiveCalls: "통화종료대기중", PreflightFailed: "사전점검실패", Stopping: "종료중", Switching: "전환중",
+  Starting: "시작중", HealthChecking: "정상확인중", Succeeded: "성공", RollingBack: "롤백중",
+  RolledBack: "롤백됨", Failed: "실패", Cancelled: "취소됨",
+};
+const UPDATE_ATTEMPT_PILL_CLASS = {
+  Succeeded: "pill-healthy", Failed: "pill-critical", RolledBack: "pill-warning", Cancelled: "pill-suspended",
+};
+
+// 병원 서버별 업데이트 현황(적용중인 버전, 배포 Ring, 최근 업데이트 시도 결과)을 한 화면에서 볼 수 있게
+// 요약한다 — 예전에는 전역 "업데이트" 메뉴(릴리스/Ring/배포이력 관리용)를 따로 뒤져야 했다.
+async function renderUpdateSummary(el, tenantId, devices) {
+  if (devices.length === 0) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = '<div class="p-loading">업데이트 현황 불러오는 중…</div>';
+
+  const rows = await Promise.all(devices.map(async (d) => {
+    const [policy, history] = await Promise.all([
+      apiFetch(`/api/admin/devices/${d.id}/update-policy`).catch(() => null),
+      apiFetch(`/api/admin/devices/${d.id}/update-history?limit=1`).catch(() => []),
+    ]);
+    return { device: d, policy, latest: history[0] || null };
+  }));
+
+  el.innerHTML = `
+    <div class="p-card">
+      <div class="p-card-title">
+        업데이트 현황
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">배포 Ring 변경이나 릴리스 자체 관리는 상단 "업데이트" 메뉴에서 합니다.</span>
+      </div>
+      <table class="p-table">
+        <thead><tr><th>서버</th><th>현재 버전</th><th>배포 Ring</th><th>최근 업데이트 시도</th><th>결과</th><th>완료일</th></tr></thead>
+        <tbody>
+          ${rows.map(r => `
+            <tr>
+              <td>${esc(r.device.displayName)}</td>
+              <td>${esc(r.device.agentVersion || "-")}</td>
+              <td>${r.policy ? esc(r.policy.updateRingName || "-") : '<span style="color:var(--c-sub)">정책 미설정</span>'}</td>
+              <td>${r.latest ? `${esc(r.latest.fromVersion || "-")} → ${esc(r.latest.targetVersion)}` : "이력 없음"}</td>
+              <td>${r.latest ? `<span class="pill ${UPDATE_ATTEMPT_PILL_CLASS[r.latest.status] || "pill-pending"}">${esc(labelOf(UPDATE_ATTEMPT_STATUS_LABELS, r.latest.status))}</span>` : "-"}</td>
+              <td>${r.latest && r.latest.completedAtUtc ? fmtDate(r.latest.completedAtUtc) : "-"}</td>
+            </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>`;
 }
 
 async function renderUsage(el, tenantId) {
@@ -193,16 +252,19 @@ async function renderEntitlements(el, tenantId) {
   const data = await apiFetch(`/api/admin/tenants/${tenantId}/entitlements`);
   el.innerHTML = `
     <div class="p-card">
-      <div class="p-card-title">Entitlement (플랜: ${esc(data.planCode)}, 상태: ${statusPill(data.evaluatedStatus)}, 만료: ${fmtDate(data.expiresAtUtc)})</div>
+      <div class="p-card-title">
+        기능 권한
+        <span style="font-size:12px;color:var(--c-sub);font-weight:400">플랜: ${esc(data.planCode)} · 판정 상태: ${statusPill(data.evaluatedStatus, { Active: "정상", Grace: "유예기간", Expired: "만료" })} · 만료 예정: ${fmtDate(data.expiresAtUtc)}</span>
+      </div>
       <table class="p-table">
-        <thead><tr><th>기능 코드</th><th>원본 설정</th><th>실제 적용</th><th>출처</th><th>변경</th></tr></thead>
+        <thead><tr><th>기능</th><th>설정값</th><th>실제 적용</th><th>적용 근거</th><th>변경</th></tr></thead>
         <tbody>
           ${data.features.map(f => `
             <tr>
               <td>${esc(f.featureCode)}</td>
-              <td>${f.rawIsEnabled ? "ON" : "OFF"}</td>
-              <td>${f.effectiveIsEnabled ? statusPill("Active") : statusPill("Revoked")}</td>
-              <td>${esc(f.source)}</td>
+              <td>${f.rawIsEnabled ? "켜짐" : "꺼짐"}</td>
+              <td><span class="pill ${f.effectiveIsEnabled ? "pill-active" : "pill-revoked"}">${f.effectiveIsEnabled ? "켜짐" : "꺼짐"}</span></td>
+              <td>${esc(labelOf(ENTITLEMENT_SOURCE_LABELS, f.source))}</td>
               <td>
                 <button class="p-btn p-btn-sm" data-toggle="${f.featureCode}" data-current="${f.rawIsEnabled}">
                   ${f.rawIsEnabled ? "끄기" : "켜기"}
