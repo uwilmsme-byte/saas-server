@@ -11,6 +11,7 @@ name: hubone-control-plane
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-hubone}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hubone_dev_password}
@@ -29,6 +30,7 @@ services:
     build:
       context: ..
       dockerfile: src/Hubone.ControlPlane.Api/Dockerfile
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy

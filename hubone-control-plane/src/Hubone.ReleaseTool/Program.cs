@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Hubone.Shared.Crypto;
 
 // HUBONE 릴리스 발행 CLI — 운영자가 artifact를 직접 DB/storage에 넣지 않도록,
 // "artifact 업로드 → SHA-256/manifest/서명은 서버가 계산 → publish"를 얇게 감싼다.
@@ -22,7 +23,8 @@ try
         "hash" => await RunHashAsync(options),
         "publish" => await RunPublishAsync(options),
         "release" => await RunReleaseOnlyAsync(options),
-        _ => Fail($"Unknown command '{command}'. Use 'hash', 'release', or 'publish'."),
+        "keygen" => await RunKeygenAsync(options),
+        _ => Fail($"Unknown command '{command}'. Use 'hash', 'release', 'publish', or 'keygen'."),
     };
 }
 catch (Exception ex)
@@ -128,6 +130,32 @@ static async Task<int> CreateAndMaybePublishAsync(Dictionary<string, string> opt
     return 0;
 }
 
+// DB/네트워크 없이 Ed25519 키 쌍을 생성한다. Control Plane API를 실제로 띄우지 않고도(즉 DB 연결
+// 없이도) 운영 배포에 필요한 서명 키를 만들 수 있도록 하기 위한 명령 — 설치 스크립트에서
+// "keygen" 출력을 그대로 deploy/.env에 채워 넣는 용도로 쓴다. 기본값은 이 프로젝트가 실제로 요구하는
+// 두 쌍(entitlement 서명 키, update manifest 서명 키)의 정확한 .env 변수명으로 맞춰뒀다.
+static Task<int> RunKeygenAsync(Dictionary<string, string> options)
+{
+    var pairsOption = options.GetValueOrDefault("pairs",
+        "CONTROLPLANE_SIGNING_KEY_SEED_BASE64:CONTROLPLANE_SIGNING_PUBLIC_KEY_BASE64," +
+        "CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64:CONTROLPLANE_UPDATE_SIGNING_PUBLIC_KEY_BASE64");
+
+    foreach (var pair in pairsOption.Split(',', StringSplitOptions.RemoveEmptyEntries))
+    {
+        var parts = pair.Split(':', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || parts[0].Length == 0 || parts[1].Length == 0)
+        {
+            return Task.FromResult(Fail($"Invalid --pairs entry '{pair}'. Expected SEED_VAR_NAME:PUBLIC_VAR_NAME."));
+        }
+
+        var (_, seedBase64, publicKeyBase64) = Ed25519Signer.GenerateNew();
+        Console.WriteLine($"{parts[0]}={seedBase64}");
+        Console.WriteLine($"{parts[1]}={publicKeyBase64}");
+    }
+
+    return Task.FromResult(0);
+}
+
 static void PrintUsage()
 {
     Console.WriteLine("""
@@ -137,9 +165,18 @@ static void PrintUsage()
           hash    --artifact <path>
           release --api-base <url> --admin-key <key> --product <name> --version <x.y.z> --artifact <path> [options]
           publish --api-base <url> --admin-key <key> --product <name> --version <x.y.z> --artifact <path> [options]
+          keygen  [--pairs SEED_VAR:PUBLIC_VAR,SEED_VAR2:PUBLIC_VAR2,...]
 
         'release' creates a Draft release only (for reviewing before publish).
         'publish' creates the Draft and immediately publishes it (signs the manifest).
+        'keygen' generates Ed25519 key pair(s) with no DB/network required — prints KEY=VALUE lines
+          ready to paste into deploy/.env. With no --pairs, generates the two pairs this project
+          actually needs (entitlement signing key + update-manifest signing key).
+
+        Example (keygen):
+          dotnet Hubone.ReleaseTool.dll keygen >> deploy/.env
+          # then edit deploy/.env: remove the old example CONTROLPLANE_*_KEY_SEED/PUBLIC_KEY lines
+          # and keep the freshly generated ones.
 
         Common options:
           --channel Beta|Stable                 (default Beta)

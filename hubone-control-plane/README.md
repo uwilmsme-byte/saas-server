@@ -172,6 +172,37 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build
 - PostgreSQL: localhost:5432 (`deploy/.env`의 `POSTGRES_*` 값)
 - 컨테이너 시작 시 API가 자동으로 마이그레이션을 적용하고 seed data를 넣는다.
 
+## 완전히 새 기기에 설치 (운영 배포)
+
+완전히 백지 상태의 Ubuntu 22.04/24.04 기기에 중앙 Control Plane을 설치하는 경우 `deploy/install.sh`가
+아래 과정을 자동화한다: 시스템 패키지 업데이트, Docker 설치, (선택) ufw 방화벽, `deploy/.env` 생성
++ **운영용 Ed25519 서명 키/Admin API key/DB 비밀번호를 실제로 새로 생성**해서 채워 넣기, `docker compose
+up`, (선택) nginx + Let's Encrypt TLS 리버스 프록시까지.
+
+```bash
+git clone <이 저장소> hubone-control-plane
+cd hubone-control-plane
+
+# HTTP(8080)만 열고 TLS는 나중에 직접 붙일 경우
+./deploy/install.sh
+
+# 도메인이 있고 바로 TLS까지 끝내고 싶은 경우 (권장)
+./deploy/install.sh --domain control-plane.example.com --email ops@example.com
+
+# ufw 방화벽까지 스크립트가 설정하게 하려면 (OpenSSH + 80/443만 허용)
+./deploy/install.sh --configure-ufw --domain control-plane.example.com --email ops@example.com
+```
+
+**키/비밀값 생성 방법**: `Hubone.ReleaseTool`에 DB/네트워크 없이 동작하는 `keygen` 서브커맨드를 추가해
+사용한다(`dotnet run --project src/Hubone.ReleaseTool -- keygen`) — entitlement 서명 키와 update
+manifest 서명 키 두 쌍을 그 자리에서 생성해 `deploy/.env`에 정확한 변수명으로 채워 넣는다. **반복 실행해도
+안전**하다 — `deploy/.env`에 이미 `.env.example`이 아닌 실제 값이 들어있는 항목은 절대 덮어쓰지 않고,
+아직 개발용 placeholder로 남아있는 항목만 교체한다(이 동작은 `replace_if_still_placeholder` 함수 하나로
+구현되어 있다).
+
+설치가 끝나면 `deploy/backup-db.sh`를 `crontab`에 등록하는 것을 권장한다(스크립트가 crontab을 직접
+건드리지는 않는다 — 설치 스크립트 마지막 출력에 등록할 줄이 그대로 나온다).
+
 ## Migration 적용 방법
 
 ```bash
@@ -538,6 +569,12 @@ dotnet build src/Hubone.ReleaseTool
 
 # 해시만 미리 확인
 dotnet run --project src/Hubone.ReleaseTool -- hash --artifact ./dist/hubone-1.2.0.zip
+
+# Ed25519 서명 키 쌍 생성 (4단계에서 추가 — DB/네트워크 불필요, deploy/install.sh가 내부적으로 이걸 쓴다)
+dotnet run --project src/Hubone.ReleaseTool -- keygen
+# 기본값은 이 프로젝트가 실제로 쓰는 두 쌍(entitlement 서명 키 + update manifest 서명 키)을
+# 정확한 .env 변수명(KEY=VALUE)으로 출력한다. 다른 용도로 임의의 키 쌍이 필요하면:
+dotnet run --project src/Hubone.ReleaseTool -- keygen --pairs MY_SEED_VAR:MY_PUBLIC_VAR
 
 # Draft만 생성 (검토용)
 dotnet run --project src/Hubone.ReleaseTool -- release \

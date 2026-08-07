@@ -1,0 +1,18 @@
+# deploy/nginx/hubone-control-plane.conf.template
+# install.sh가 __DOMAIN__을 실제 도메인으로 치환해 /etc/nginx/sites-available/에 설치한다.
+# TLS는 이 파일이 아니라 certbot이 이 파일을 수정해서 붙인다(설치 스크립트가 certbot --nginx로 실행).
+
+server {
+    listen 80;
+    server_name __DOMAIN__;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 진단 번들 업로드(4단계)가 대용량일 수 있어 기본 1MB 제한을 넉넉히 올린다.
+        client_max_body_size 200m;
+    }
+}
