@@ -2,6 +2,10 @@
 
 const routes = [];
 
+// render()가 정리 함수(예: setInterval을 정리하는 함수)를 반환하면 다음 라우트로 넘어가기 직전에
+// 호출해준다 — 대시보드 같은 화면이 자동 새로고침 타이머를 안전하게 켰다 끌 수 있게 하기 위함.
+let currentTeardown = null;
+
 function route(pattern, render) {
   // pattern 예: "/tenants/:id/devices/:deviceId"
   const paramNames = [];
@@ -28,6 +32,11 @@ async function dispatch() {
 
   updateNavActiveState(path);
 
+  if (currentTeardown) {
+    currentTeardown();
+    currentTeardown = null;
+  }
+
   for (const r of routes) {
     const m = r.regex.exec(path);
     if (m) {
@@ -38,7 +47,10 @@ async function dispatch() {
       const container = document.getElementById("content");
       container.innerHTML = '<div class="p-loading">불러오는 중…</div>';
       try {
-        await r.render(container, params);
+        const teardown = await r.render(container, params);
+        if (typeof teardown === "function") {
+          currentTeardown = teardown;
+        }
       } catch (err) {
         console.error(err);
         container.innerHTML = `<div class="p-error">${esc(err.message || String(err))}</div>`;

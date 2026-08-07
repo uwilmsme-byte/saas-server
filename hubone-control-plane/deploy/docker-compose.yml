@@ -60,6 +60,38 @@ services:
     ports:
       - "${API_PORT:-8080}:8080"
 
+  # 중앙 로그/메트릭. api가 /metrics로 노출하는 지표(hubone_* 도메인 gauge + 자동 계측된
+  # http_*/dotnet_* 표준 지표)를 스크레이프한다. 외부에는 노출하지 않는다 — nginx 템플릿이
+  # /metrics를 403으로 막고, 여기 두 서비스도 host의 127.0.0.1에만 바인딩한다.
+  # 접근은 SSH 터널로: ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@server
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    restart: unless-stopped
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - hubone_control_plane_prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    restart: unless-stopped
+    environment:
+      TZ: ${SERVER_TIMEZONE:-Asia/Seoul}
+      # 로컬 개발 전용 기본값 — 운영에서는 반드시 교체(README "운영 배포 시 반드시 변경해야 할 값" 참고).
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-on-first-login}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - hubone_control_plane_grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
 volumes:
   hubone_control_plane_pgdata:
   hubone_control_plane_artifacts:
+  hubone_control_plane_prometheus_data:
+  hubone_control_plane_grafana_data:

@@ -1,0 +1,11 @@
+# deploy/prometheus/prometheus.yml — Control Plane API의 /metrics를 docker 내부망으로만 스크레이프한다.
+# 이 파일이 참조하는 "api" 호스트명은 docker-compose.yml의 서비스명(같은 네트워크 안 DNS)이다.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "hubone-control-plane-api"
+    static_configs:
+      - targets: ["api:8080"]

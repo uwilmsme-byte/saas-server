@@ -6,6 +6,12 @@ server {
     listen 80;
     server_name __DOMAIN__;
 
+    # 운영 지표는 외부에 노출하지 않는다 — Prometheus는 docker 내부망으로 직접 스크레이프하고,
+    # 사람은 SSH 터널로 Grafana/Prometheus UI에 접근한다(README "모니터링" 절 참고).
+    location = /metrics {
+        return 403;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;

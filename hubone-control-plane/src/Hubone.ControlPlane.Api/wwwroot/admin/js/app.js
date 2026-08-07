@@ -31,6 +31,7 @@ function renderShell() {
       <div class="p-header-spacer"></div>
       <button class="p-header-btn" id="logoutBtn">로그아웃</button>
     </div>
+    ${isInsecureConnection() ? INSECURE_BANNER_HTML : ""}
     <div class="p-nav" id="nav">
       ${NAV_ITEMS.map(n => `<a data-section="${n.section}" href="#${n.section}">${n.label}</a>`).join("")}
     </div>
@@ -38,9 +39,70 @@ function renderShell() {
     <div id="toast"></div>`;
   document.getElementById("logoutBtn").addEventListener("click", () => {
     clearApiKey();
+    stopNavBadgePolling();
     location.hash = "#/login";
     renderShell();
   });
+
+  startNavBadgePolling();
+}
+
+// 지금 어느 화면에 있든 "승인 대기 중" 건수를 놓치지 않도록, 네비게이션의 "대시보드" 항목에
+// 작은 배지를 달아 백그라운드에서 계속 갱신한다. 대시보드 화면 자체의 자동 새로고침(dashboard.js)과는
+// 별개다 — 저건 대시보드 화면 안에 있을 때만 돌고, 이건 로그인해 있는 동안 항상 돈다.
+const NAV_BADGE_POLL_MS = 30000;
+let navBadgeTimer = null;
+
+function startNavBadgePolling() {
+  stopNavBadgePolling();
+  pollNavBadge();
+  navBadgeTimer = setInterval(pollNavBadge, NAV_BADGE_POLL_MS);
+}
+
+function stopNavBadgePolling() {
+  if (navBadgeTimer) {
+    clearInterval(navBadgeTimer);
+    navBadgeTimer = null;
+  }
+}
+
+async function pollNavBadge() {
+  const link = document.querySelector('#nav a[data-section="/dashboard"]');
+  if (!link || !isLoggedIn()) {
+    return;
+  }
+  try {
+    const s = await apiFetch("/api/admin/dashboard-summary");
+    const pending = (s.pendingDiagnosticApprovalCount || 0) + (s.pendingRemoteActionApprovalCount || 0);
+    const existing = link.querySelector(".nav-badge");
+    if (existing) existing.remove();
+    if (pending > 0) {
+      const badge = document.createElement("span");
+      badge.className = "nav-badge";
+      badge.textContent = String(pending);
+      link.appendChild(badge);
+    }
+  } catch (err) {
+    // 백그라운드 폴링 실패는 조용히 무시한다(401은 apiFetch가 알아서 로그아웃 처리함) — 배지가
+    // 잠깐 갱신 안 되는 것뿐이지 화면 전체를 에러로 덮을 일은 아니다.
+    console.warn("nav badge poll failed", err);
+  }
+}
+
+// 리버스 프록시 없이 평문 HTTP로 직접 접속한 경우를 경고한다 — Admin API key가 그대로 도청될 수
+// 있다는 뜻이라, "TLS를 깜빡했다"를 화면에서 바로 알아챌 수 있게 한다(localhost는 로컬 개발이므로 제외).
+// 서버 쪽 판단(/api/admin/dashboard-summary 응답 대신 /health의 isSecureConnection)도 참고할 수 있지만,
+// 지금 이 페이지 자체가 어떤 URL로 로드됐는지는 브라우저가 이미 정확히 알고 있어 location.protocol로 충분하다.
+const INSECURE_BANNER_HTML = `
+  <div style="background:#fff3cd;color:#856404;padding:8px 16px;font-size:12px;text-align:center;border-bottom:1px solid #ffe69c">
+    ⚠️ 이 연결은 HTTPS가 아닙니다 — Admin API key가 평문으로 전송되고 있습니다.
+    운영 환경이라면 지금 바로 TLS 리버스 프록시를 설정하세요 (README "완전히 새 기기에 설치" 절 참고).
+  </div>`;
+
+function isInsecureConnection() {
+  const host = location.hostname;
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  return location.protocol !== "https:" && !isLocal;
 }
 
 function doLogin() {

@@ -149,6 +149,7 @@ replace_if_still_placeholder CONTROLPLANE_UPDATE_SIGNING_KEY_SEED_BASE64 "ZGr/rF
 replace_if_still_placeholder CONTROLPLANE_UPDATE_SIGNING_PUBLIC_KEY_BASE64 "oKUpje6F6JvKNznmekc5OfL7jo/d1VCfDz7TrsAKFqQ=" "$UPDATE_PUB"
 replace_if_still_placeholder CONTROLPLANE_ADMIN_API_KEY "dev-admin-key-change-me" "$(openssl rand -hex 32)"
 replace_if_still_placeholder POSTGRES_PASSWORD "hubone_dev_password" "$(openssl rand -hex 24)"
+replace_if_still_placeholder GRAFANA_ADMIN_PASSWORD "change-me-on-first-login" "$(openssl rand -hex 16)"
 
 warn "위에서 SEED 값이 생성된 키는 이 기기 밖으로 절대 유출되면 안 됩니다 — deploy/.env는 git에 커밋되지 않습니다(확인됨: .gitignore)."
 warn "Local Agent 설정에는 SEED가 아니라 PUBLIC KEY만 배포하세요 (README '운영 배포 시 반드시 변경해야 할 값' 절 참고)."
@@ -208,6 +209,10 @@ else
 fi
 echo "  Admin API key(deploy/.env의 CONTROLPLANE_ADMIN_API_KEY)로 운영 콘솔에 로그인하세요."
 echo "  서버 시간대: ${TIMEZONE} (DB 저장 시각은 항상 UTC — 화면/로그 표시만 이 시간대를 따른다)"
+echo ""
+echo "  Grafana/Prometheus는 외부에 열려있지 않습니다(127.0.0.1 바인딩) — SSH 터널로 접근:"
+echo "    ssh -L 3000:localhost:3000 -L 9090:localhost:9090 $(whoami)@<이 서버 주소>"
+echo "    이후 로컬에서 http://localhost:3000 (Grafana, admin / deploy/.env의 GRAFANA_ADMIN_PASSWORD)"
 echo ""
 echo "  로컬 백업(DB+아티팩트)은 자동으로 설정되지 않았습니다. crontab -e에 추가를 권장합니다:"
 echo "    0 3 * * * $REPO_DIR/deploy/backup-db.sh >> /var/log/hubone-cp-backup.log 2>&1"

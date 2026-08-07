@@ -1,6 +1,23 @@
 window.Views = window.Views || {};
 
+const DASHBOARD_REFRESH_MS = 20000;
+
+// 대시보드는 "지금 승인 대기가 몇 건인지" 같은 값이 계속 바뀌므로, 이 화면에 머무는 동안은
+// 주기적으로 다시 조회해 그린다. router.js가 라우트를 벗어날 때 반환된 정리 함수를 호출해준다.
 Views.dashboard = async function (container) {
+  await renderOnce(container);
+  const timer = setInterval(() => {
+    // 다른 라우트로 이미 넘어갔는데 타이머가 안 지워졌을 가능성에 대비해, 이 컨테이너가 여전히
+    // 문서에 붙어있을 때만 다시 그린다.
+    if (document.body.contains(container)) {
+      renderOnce(container).catch((err) => console.error("dashboard refresh failed", err));
+    }
+  }, DASHBOARD_REFRESH_MS);
+
+  return () => clearInterval(timer);
+};
+
+async function renderOnce(container) {
   const s = await apiFetch("/api/admin/dashboard-summary");
 
   container.innerHTML = `

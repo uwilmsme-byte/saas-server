@@ -10,9 +10,11 @@ using Hubone.ControlPlane.Infrastructure.Services.Support;
 using Hubone.Shared.Crypto;
 using Hubone.Shared.Dto;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Models;
+using Prometheus;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -33,6 +35,18 @@ if (!isTesting)
 
     builder.Services.AddDbContext<ControlPlaneDbContext>(opts => opts.UseNpgsql(connectionString));
 }
+
+// nginx가 TLS를 종료하고 평문 HTTP로 프록시하므로, 이 미들웨어가 없으면 API 입장에서는
+// 모든 요청이 "HTTP로 들어왔다"고 오판한다(/health의 isSecureConnection이 항상 false가 됨).
+// nginx가 API와 같은 호스트(loopback)에서만 프록시하는 걸 전제로 알려진 프록시 제한을 두지
+// 않는다 — 운영에서는 8080을 외부에 노출하지 않는 것으로 이 헤더의 신뢰 경계를 지킨다
+// ("운영 배포 시 반드시 변경해야 할 값" 절 참고).
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 builder.Services.AddScoped<IAuditLogService, AuditLogService>();
 builder.Services.AddScoped<IEntitlementIssuer, EntitlementIssuer>();
@@ -65,7 +79,13 @@ builder.Services.AddScoped<IBundleCleanupService, BundleCleanupService>();
 if (!isTesting)
 {
     builder.Services.AddHostedService<BundleCleanupWorker>();
+    // 운영 대시보드 숫자(가입병원/병원 서버/미확인 알림/승인 대기)를 Prometheus gauge로도 노출한다.
+    // 폴링 루프 자체는 Testing 환경에서 돌리지 않는다(다른 워커들과 같은 이유).
+    builder.Services.AddHostedService<MetricsUpdaterWorker>();
 }
+// gauge 등록(정적 필드 초기화)은 위 !isTesting 게이트와 무관하게 항상 강제한다 — Testing에서도
+// /metrics에 gauge 이름 자체는 나타나야 한다(값은 0으로 남을 뿐).
+MetricsUpdaterWorker.EnsureMetricsRegistered();
 
 // Ed25519 signer는 프로세스 전체에서 하나만 필요하다 (private key는 여기, Control Plane에만 존재).
 builder.Services.AddSingleton(_ =>
@@ -183,6 +203,14 @@ if (!isTesting)
     await SeedData.EnsureSeedAsync(db, logger);
 }
 
+// Request.IsHttps/Scheme이 X-Forwarded-Proto를 반영하도록 가장 먼저 적용한다.
+app.UseForwardedHeaders();
+
+// HTTP 요청 수/지연시간을 자동 계측한다(prometheus-net). /metrics 자체는 인증 없이 열려 있지만,
+// nginx 템플릿에서 외부 접근을 막아뒀다 — Prometheus 컨테이너가 docker 내부망으로만 스크레이프한다
+// ("배포/모니터링" 절 참고). 로컬 개발(compose 없이 8080 직접 노출)에서는 이 방어가 없으니 주의.
+app.UseHttpMetrics();
+
 app.UseSwagger();
 app.UseSwaggerUI();
 
@@ -197,7 +225,15 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapGet("/health", () => Results.Ok(new { status = "ok", timeUtc = DateTime.UtcNow }))
+app.MapMetrics().AllowAnonymous();
+app.MapGet("/health", (HttpContext ctx) => Results.Ok(new
+    {
+        status = "ok",
+        timeUtc = DateTime.UtcNow,
+        // ForwardedHeaders 미들웨어가 nginx의 X-Forwarded-Proto를 반영한 뒤의 값 — 리버스 프록시
+        // 없이 평문 8080으로 직접 붙은 경우 false가 되어 운영 콘솔/모니터링이 경고를 띄울 수 있다.
+        isSecureConnection = ctx.Request.IsHttps,
+    }))
     .AllowAnonymous();
 
 app.Run();

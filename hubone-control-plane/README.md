@@ -293,6 +293,53 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d
 직접 해보는 것을 강력 권장 — 백업이 있다는 것과 복구가 된다는 것은 별개다), NAS 자체의 스냅샷/보존
 정책(그건 NAS 쪽에서 별도 설정), 애플리케이션 시각 필드를 서버 시간대로 변환해 보여주는 UI.
 
+## 모니터링 (Prometheus / Grafana)
+
+지금까지는 Critical 알림이 DB(`UsageAlert`/`UpdateAlert`/`SupportAlert`)에만 쌓이고, 사람이 Admin
+콘솔을 직접 열어봐야만 알 수 있었다. `docker-compose.yml`에 Prometheus + Grafana를 추가해 API의
+`/metrics`를 스크레이프하고, 외부 알림/대시보드로 이어갈 수 있는 기반을 만들었다.
+
+### 노출되는 지표
+
+`GET /metrics` (`prometheus-net.AspNetCore`)가 자동으로 계측하는 표준 지표
+(`http_requests_received_total`, `http_request_duration_seconds`, `dotnet_collection_count_total`,
+`process_*` 등)에 더해, 도메인 전용 gauge를 `MetricsUpdaterWorker`(30초 주기, `AdminController.
+GetDashboardSummary`와 같은 값)가 갱신한다.
+
+| Gauge | 의미 |
+|---|---|
+| `hubone_tenants_total` | 등록된 가입병원 수 |
+| `hubone_devices_active` / `hubone_devices_revoked` | 활성/회수된 병원 서버 수 |
+| `hubone_devices_stale` | 24시간 이상 heartbeat 없는 활성 병원 서버 수 |
+| `hubone_usage_alerts_unacknowledged` / `hubone_update_alerts_unacknowledged` / `hubone_support_alerts_unacknowledged` | 단계별 미확인 알림 수 |
+| `hubone_diagnostic_requests_pending_approval` / `hubone_remote_actions_pending_approval` | 병원 승인 대기 중인 4단계 요청 수 |
+
+gauge 이름(과 도움말 텍스트)은 `MetricsUpdaterWorker`의 정적 필드로 정의되어 있어, 실제 워커가 아직
+한 번도 안 돌았어도(막 기동한 직후, 또는 테스트 환경) `/metrics`에 항상 나타난다 — 값만 0일 뿐이다
+(`AdminConsoleApiTests.Metrics_IsExposed_WithDomainGauges`로 검증).
+
+### 접근 방법 — 외부에 노출하지 않는다
+
+- `/metrics`는 인증 없이 열려 있지만, `deploy/nginx/hubone-control-plane.conf.template`이
+  `location = /metrics { return 403; }`로 **외부 접근을 막는다** — Prometheus는 nginx를 거치지 않고
+  docker 내부망(`api:8080`)으로 직접 스크레이프한다.
+- Prometheus(9090)/Grafana(3000) 컨테이너 자체도 `127.0.0.1`에만 포트를 바인딩한다 — 서버 밖에서
+  직접 접속할 수 없다. 접근은 SSH 터널로:
+  ```bash
+  ssh -L 3000:localhost:3000 -L 9090:localhost:9090 <user>@<서버 주소>
+  # 이후 로컬 브라우저에서 http://localhost:3000 (Grafana) / http://localhost:9090 (Prometheus)
+  ```
+- Grafana는 Prometheus 데이터소스가 자동 프로비저닝되어 있다(`deploy/grafana/provisioning/datasources/`)
+  — 로그인 후 바로 Explore 탭에서 위 `hubone_*` 지표를 조회할 수 있다. **대시보드 패널/알림 규칙은
+  아직 만들지 않았다** — 필요해지면 `deploy/grafana/provisioning/dashboards/`에 JSON을 추가해 같은
+  방식으로 프로비저닝하면 된다.
+
+### 이번 구현에서 하지 않은 것
+
+Grafana 알림 규칙(Slack/Telegram/이메일 연동 포함 — 지금은 사람이 대시보드를 열어봐야 안다), 사전
+구성된 Grafana 대시보드 패널, Postgres/Docker 자체의 지표(`postgres_exporter`/`cadvisor` 등 별도
+exporter 미포함 — 지금은 API 프로세스 지표만), 로그 중앙화(Loki 등 — 지금은 `docker compose logs`뿐).
+
 ## Migration 적용 방법
 
 ```bash
@@ -448,8 +495,15 @@ Swagger만으로 운영하기 번거로운 일상 작업(가입병원 등록, �
 - `GET /api/admin/dashboard-summary` — 대시보드 요약 집계
 - `DeviceSummaryResponse.SiteId` 필드 추가 — UI가 병원 서버 목록에서 바로 진단 요청을 만들 때 지점을 알아야 하기 때문
 
-**다음 단계로 남긴 것**: 실제 로그인/세션(OAuth), 사용량/업데이트/원격지원 화면의 실시간 폴링(현재는
-탭 진입 시 1회 조회), 알림 목록 자체를 클릭해 상세로 이동하는 기능(지금은 대시보드 숫자만 표시).
+**실시간 갱신**: 대시보드 화면은 20초마다 자동으로 다시 조회해 그린다(`views/dashboard.js`가
+`setInterval`을 걸고, `router.js`가 다른 라우트로 이동할 때 정리 함수를 호출해 타이머를 정리한다).
+그리고 로그인해 있는 동안은 어느 화면에 있든 30초마다 `dashboard-summary`를 조회해 네비게이션의
+"대시보드" 항목에 승인 대기 건수 배지를 띄운다(`app.js`의 `startNavBadgePolling`). 둘 다 WebSocket 없이
+단순 폴링이다 — 이 규모에서는 충분하다고 판단했다. 가입병원 상세의 사용량/업데이트/원격지원 서브탭은
+아직 탭 진입 시 1회 조회만 한다(다음 단계 후보).
+
+**다음 단계로 남긴 것**: 실제 로그인/세션(OAuth), 사용량/업데이트/원격지원 서브탭의 자동 갱신,
+알림 목록 자체를 클릭해 상세로 이동하는 기능(지금은 숫자만 표시).
 
 ---
 
@@ -966,7 +1020,7 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 | `ControlPlane__SigningKeySeedBase64` | 새 Ed25519 키 쌍 생성 필요 (`Ed25519Signer.GenerateNew()` 참고). 유출 시 임의 entitlement 위조 가능 |
 | `ControlPlane__AdminApiKey` | 운영자 API 전체를 보호하는 유일한 값. 충분히 긴 랜덤값으로 교체 + 향후 OAuth로 전환 검토 |
 | `POSTGRES_PASSWORD` | 운영 DB 비밀번호 |
-| TLS 종료 | `docker-compose.yml`은 API를 평문 HTTP(8080)로 노출한다. 운영에서는 반드시 리버스 프록시/로드밸런서에서 HTTPS를 종료해야 한다 ("모든 API는 HTTPS를 전제로 한다") |
+| TLS 종료 | `docker-compose.yml`은 API를 평문 HTTP(8080)로 노출한다. 운영에서는 반드시 리버스 프록시/로드밸런서에서 HTTPS를 종료해야 한다 ("모든 API는 HTTPS를 전제로 한다"). 지금 접속이 TLS를 안 거쳤는지는 `GET /health`의 `isSecureConnection` 필드(`ForwardedHeaders` 미들웨어가 nginx의 `X-Forwarded-Proto`를 반영)로 확인 가능하고, 운영 콘솔은 `https://`가 아닌 주소로 열렸을 때(로컬호스트 제외) 상단에 경고 배너를 띄운다 — 강제 차단은 아니고 가시화만 한다 |
 | Local Agent의 `SigningPublicKeyBase64` | 위 개인키에 대응하는 public key를 **API와 별개 경로로(out-of-band)** 배포해야 한다. Device API로 동적 조회하지 않는다 — 같은 채널로 배포하면 키 자체가 위조 공격에 노출되기 때문 |
 | `TenantPortalApiKey` (2단계) | `POST /api/admin/tenants/{tenantId}/portal-api-keys`로 발급되는 원문은 응답에서 한 번만 노출된다. 병원 포털 통합 시 반드시 안전한 채널로 전달하고, 유출 의심 시 `portal-api-keys/revoke-all`로 즉시 폐기 |
 | Local Agent의 `LocalHttpListenAddress` (2단계) | 반드시 `127.0.0.1`(기본값) 유지. `0.0.0.0` 등으로 바꾸면 다른 호스트에서 usage authorization을 호출/조작할 수 있게 된다 |
@@ -976,6 +1030,7 @@ PascalCase(`ServiceStatusRefresh` 등)로 옮겼다 — **의미와 허용목록
 | `hubone-updater` 서비스 계정의 systemctl 권한 (3단계) | "운영 권한(sudoers/polkit) 안내" 절 참고 — `hubone.service` stop/start 두 명령만 최소 권한으로 허용 |
 | `hubone-agent` 서비스 계정의 systemctl 권한 (4단계) | `HuboneServiceRestart`/`HuboneLocalAgentRestart`/`HuboneUpdaterRetryHealthCheck` 원격조치를 실행하려면 `hubone-agent`가 정확히 `systemctl restart {hubone,hubone-agent,hubone-updater}.service` 세 명령만 실행할 수 있게 sudoers/polkit로 제한해야 한다 — 3단계와 동일한 원칙(broad sudo 금지) |
 | Local Agent의 진단 로그 경로 (4단계) | `HuboneApplicationLogFilePath`/`LocalAgentLogFilePath`/`AsteriskLogFilePath`/`UpdaterAttemptLogFilePath`를 실제 배포판 경로로 채워야 `hubone.application`/`pbx.status`/`updater.failure` 프로필이 의미 있는 데이터를 수집한다(비워두면 안전하게 "수집 불가"로 제외될 뿐 오류는 아니다) |
+| `GRAFANA_ADMIN_PASSWORD` | Grafana `admin` 계정 초기 비밀번호. 127.0.0.1에만 바인딩되어 있어도 SSH 접근 권한이 있는 사람은 누구나 로그인 가능하므로 반드시 교체 |
 
 ---
 

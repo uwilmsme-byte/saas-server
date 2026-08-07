@@ -1,0 +1,14 @@
+# deploy/grafana/provisioning/datasources/prometheus.yml — Grafana가 기동 시 자동으로 읽어들이는
+# 데이터소스 프로비저닝 파일. 수동으로 "Add data source"를 누를 필요가 없게 미리 등록해둔다.
+# 대시보드 자체는 아직 만들지 않았다 — Explore 탭에서 위 hubone_*/http_*/dotnet_* 지표를 직접 조회하거나,
+# 필요해지면 deploy/grafana/provisioning/dashboards/에 JSON을 추가해 같은 방식으로 프로비저닝한다.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
