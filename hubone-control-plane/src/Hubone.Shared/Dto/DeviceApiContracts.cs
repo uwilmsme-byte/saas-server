@@ -39,6 +39,7 @@ public sealed class HeartbeatRequest
 
     public string? AgentVersion { get; set; }
     public string? AppVersion { get; set; }
+    public string? ChartAppVersion { get; set; }
 
     /// <summary>"Healthy" | "Warning" | "Critical".</summary>
     public string HealthStatus { get; set; } = "Healthy";

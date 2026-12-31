@@ -79,6 +79,22 @@ public sealed class ReleaseService : IReleaseService
             throw new ReleaseInvalidStateException($"Release {releaseId} is {release.Status}, only Draft releases can be published.");
         }
 
+        // HuboneChart manifests and ECDSA signatures are publisher-owned opaque bytes.
+        // Publish changes lifecycle state only; it never reconstructs or signs the manifest.
+        if (release.Product == ChartAppReleaseService.Product && release.OriginalManifestBytes is not null && release.OriginalSignatureBytes is not null)
+        {
+            using var chartArtifact = _artifactStorage.OpenRead(release.ArtifactUrl);
+            var chartHash = Convert.ToHexString(await SHA256.HashDataAsync(chartArtifact, ct)).ToLowerInvariant();
+            if (_artifactStorage.GetLength(release.ArtifactUrl) != release.ArtifactSizeBytes || chartHash != release.ArtifactSha256)
+                throw new ReleaseArtifactVerificationFailedException("Chart artifact changed after upload.");
+            release.Status = ReleaseStatus.Published;
+            release.PublishedAtUtc = DateTime.UtcNow;
+            release.UpdatedAtUtc = DateTime.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            await _auditLog.LogAsync(ActorType.Admin, actorId, AuditActions.ReleasePublished, "SoftwareRelease", release.Id.ToString(), ct: ct);
+            return release;
+        }
+
         // artifact 재검증 — draft 생성 이후 storage에서 손상/변조되지 않았는지 다시 확인한다.
         using (var readBack = _artifactStorage.OpenRead(release.ArtifactUrl))
         {

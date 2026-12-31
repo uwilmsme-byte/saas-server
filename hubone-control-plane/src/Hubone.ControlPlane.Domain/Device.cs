@@ -13,6 +13,8 @@ public class Device
     public string? OsDescription { get; set; }
     public string? AgentVersion { get; set; }
     public string? CurrentAppVersion { get; set; }
+    /// <summary>Windows HuboneChart version. CurrentAppVersion remains the Linux server version.</summary>
+    public string? CurrentChartAppVersion { get; set; }
 
     public EnrollmentStatus EnrollmentStatus { get; set; } = EnrollmentStatus.Pending;
 

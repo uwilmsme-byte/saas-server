@@ -601,6 +601,9 @@ namespace Hubone.ControlPlane.Infrastructure.Persistence.Migrations
                     b.Property<string>("CurrentAppVersion")
                         .HasColumnType("text");
 
+                    b.Property<string>("CurrentChartAppVersion")
+                        .HasColumnType("text");
+
                     b.Property<string>("DeviceType")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -1582,6 +1585,21 @@ namespace Hubone.ControlPlane.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("ArtifactSizeBytes")
                         .HasColumnType("bigint");
+
+                    b.Property<byte[]>("OriginalManifestBytes")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("OriginalSignatureBytes")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Commit")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("MadeAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ServerLevel")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ArtifactUrl")
                         .IsRequired()

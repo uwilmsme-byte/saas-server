@@ -20,6 +20,23 @@ public sealed class CreateReleaseFormRequest
     public string? HealthCheckRequiredEndpoints { get; set; }
 }
 
+public sealed class CreateChartAppReleaseFormRequest
+{
+    public required IFormFile Manifest { get; set; }
+    public required IFormFile Signature { get; set; }
+    public required IFormFile Artifact { get; set; }
+    public required string Channel { get; set; }
+}
+
+public sealed class ChartAppReleaseResponse
+{
+    public required string Version { get; set; }
+    public required string ManifestBase64 { get; set; }
+    public required string SignatureBase64 { get; set; }
+    public required string ArtifactUrl { get; set; }
+    public DateTime ExpiresAtUtc { get; set; }
+}
+
 public sealed class SoftwareReleaseResponse
 {
     public Guid Id { get; set; }

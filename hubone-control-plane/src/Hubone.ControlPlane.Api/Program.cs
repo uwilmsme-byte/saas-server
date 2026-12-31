@@ -81,6 +81,7 @@ builder.Services.AddScoped<UsageEntitlementGate>();
 
 // --- 3단계: 안전한 원격 업데이트 ---
 builder.Services.AddScoped<IReleaseService, ReleaseService>();
+builder.Services.AddScoped<ChartAppReleaseService>();
 builder.Services.AddScoped<IUpdatePlanService, UpdatePlanService>();
 builder.Services.AddScoped<IUpdateAlertService, UpdateAlertService>();
 builder.Services.AddSingleton<IArtifactStorage>(sp =>

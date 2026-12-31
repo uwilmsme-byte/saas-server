@@ -21,11 +21,35 @@ public class AdminReleasesController : ControllerBase
 {
     private readonly ControlPlaneDbContext _db;
     private readonly IReleaseService _releaseService;
+    private readonly ChartAppReleaseService _chartReleaseService;
 
-    public AdminReleasesController(ControlPlaneDbContext db, IReleaseService releaseService)
+    public AdminReleasesController(ControlPlaneDbContext db, IReleaseService releaseService, ChartAppReleaseService chartReleaseService)
     {
         _db = db;
         _releaseService = releaseService;
+        _chartReleaseService = chartReleaseService;
+    }
+
+    [HttpPost("hubone-chart")]
+    [RequestSizeLimit(2_000_000_000)]
+    public async Task<ActionResult<SoftwareReleaseResponse>> CreateChartAppRelease([FromForm] CreateChartAppReleaseFormRequest request, CancellationToken ct)
+    {
+        if (!Enum.TryParse<ReleaseChannel>(request.Channel, true, out var channel)) return BadRequest(new { message = "channel must be Beta or Stable." });
+        try
+        {
+            await using var manifestStream = request.Manifest.OpenReadStream();
+            await using var signatureStream = request.Signature.OpenReadStream();
+            using var manifest = new MemoryStream();
+            using var signature = new MemoryStream();
+            await manifestStream.CopyToAsync(manifest, ct);
+            await signatureStream.CopyToAsync(signature, ct);
+            await using var artifact = request.Artifact.OpenReadStream();
+            var release = await _chartReleaseService.CreateAsync(manifest.ToArray(), signature.ToArray(), artifact, channel, AdminActorId(), ct);
+            return CreatedAtAction(nameof(GetRelease), new { releaseId = release.Id }, MapRelease(release));
+        }
+        catch (ReleaseVersionAlreadyExistsException ex) { return Conflict(new { message = ex.Message }); }
+        catch (ChartAppManifestException ex) { return UnprocessableEntity(new { message = ex.Message }); }
+        catch (System.Text.Json.JsonException) { return UnprocessableEntity(new { message = "manifest is not valid JSON." }); }
     }
 
     [HttpPost]

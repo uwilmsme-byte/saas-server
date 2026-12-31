@@ -58,6 +58,7 @@ public class DeviceSummaryResponse
     public string? Hostname { get; set; }
     public string? AgentVersion { get; set; }
     public string? CurrentAppVersion { get; set; }
+    public string? CurrentChartAppVersion { get; set; }
     public DateTime? LastSeenAtUtc { get; set; }
     public string? LatestHealthStatus { get; set; }
 

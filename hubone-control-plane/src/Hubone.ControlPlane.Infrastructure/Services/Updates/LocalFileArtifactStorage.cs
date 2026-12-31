@@ -32,7 +32,7 @@ public sealed class LocalFileArtifactStorage : IArtifactStorage
         var path = ResolvePath(storageKey);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
-        await using var file = File.Create(path);
+        await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         await content.CopyToAsync(file, ct);
         return storageKey;
     }

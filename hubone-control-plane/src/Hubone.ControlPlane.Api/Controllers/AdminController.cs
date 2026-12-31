@@ -536,6 +536,7 @@ public class AdminController : ControllerBase
         Hostname = d.Hostname,
         AgentVersion = d.AgentVersion,
         CurrentAppVersion = d.CurrentAppVersion,
+        CurrentChartAppVersion = d.CurrentChartAppVersion,
         LastSeenAtUtc = d.LastSeenAtUtc,
         LatestHealthStatus = latest?.HealthStatus.ToString(),
     };
@@ -549,6 +550,7 @@ public class AdminController : ControllerBase
         Hostname = d.Hostname,
         AgentVersion = d.AgentVersion,
         CurrentAppVersion = d.CurrentAppVersion,
+        CurrentChartAppVersion = d.CurrentChartAppVersion,
         LastSeenAtUtc = d.LastSeenAtUtc,
         LatestHealthStatus = latest?.HealthStatus.ToString(),
         TenantId = d.TenantId,

@@ -65,7 +65,7 @@ public sealed class UpdatePlanService : IUpdatePlanService
 
         if (committedAttempt is not null)
         {
-            deployment = await _db.Deployments.Include(d => d.Release).FirstOrDefaultAsync(d => d.Id == committedAttempt.DeploymentId, ct);
+            deployment = await _db.Deployments.Include(d => d.Release).FirstOrDefaultAsync(d => d.Id == committedAttempt.DeploymentId && d.Release!.Product == "HuboneServer", ct);
             release = deployment?.Release;
             attempt = committedAttempt;
             if (release is null)
@@ -141,7 +141,7 @@ public sealed class UpdatePlanService : IUpdatePlanService
     {
         var candidates = await _db.Deployments
             .Include(d => d.Release)
-            .Where(d => d.Status == DeploymentStatus.Active && d.Release != null && d.Release.Status == ReleaseStatus.Published)
+            .Where(d => d.Status == DeploymentStatus.Active && d.Release != null && d.Release.Product == "HuboneServer" && d.Release.Status == ReleaseStatus.Published)
             .Where(d =>
                 (d.TargetType == DeploymentTargetType.Device && d.TargetId == device.Id) ||
                 (d.TargetType == DeploymentTargetType.Tenant && d.TargetId == device.TenantId) ||

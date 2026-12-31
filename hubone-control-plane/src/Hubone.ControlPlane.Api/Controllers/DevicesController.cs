@@ -165,6 +165,10 @@ public class DevicesController : ControllerBase
         {
             device.CurrentAppVersion = request.AppVersion;
         }
+        if (!string.IsNullOrWhiteSpace(request.ChartAppVersion))
+        {
+            device.CurrentChartAppVersion = request.ChartAppVersion;
+        }
 
         await _db.SaveChangesAsync(ct);
 

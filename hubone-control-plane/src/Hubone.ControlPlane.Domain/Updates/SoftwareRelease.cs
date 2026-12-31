@@ -26,6 +26,13 @@ public class SoftwareRelease
     public required string ManifestJson { get; set; }
     public required string SignatureBase64 { get; set; }
 
+    /// <summary>HuboneChart publisher supplied manifest and DER signature, stored byte-for-byte.</summary>
+    public byte[]? OriginalManifestBytes { get; set; }
+    public byte[]? OriginalSignatureBytes { get; set; }
+    public string? Commit { get; set; }
+    public DateTime? MadeAtUtc { get; set; }
+    public int ServerLevel { get; set; }
+
     /// <summary>이 버전보다 낮은 현재 설치 버전에는 이 release를 적용하지 않는다.</summary>
     public string? MinimumSupportedVersion { get; set; }
 
