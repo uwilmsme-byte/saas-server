@@ -31,9 +31,44 @@ public sealed class LocalFileArtifactStorage : IArtifactStorage
         var storageKey = $"{product}/{version}/artifact.bin";
         var path = ResolvePath(storageKey);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var reservationPath = path + ".uploading";
+        FileStream reservation;
+        try
+        {
+            reservation = new FileStream(reservationPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException) when (File.Exists(reservationPath) || File.Exists(path))
+        {
+            throw new ArtifactAlreadyExistsException(storageKey);
+        }
 
-        await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        await content.CopyToAsync(file, ct);
+        try
+        {
+            await using (reservation)
+            {
+                if (File.Exists(path)) throw new ArtifactAlreadyExistsException(storageKey);
+                await using (var file = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    await content.CopyToAsync(file, ct);
+                    await file.FlushAsync(ct);
+                }
+
+                try
+                {
+                    File.Move(temporaryPath, path, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    throw new ArtifactAlreadyExistsException(storageKey);
+                }
+            }
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            if (File.Exists(reservationPath)) File.Delete(reservationPath);
+        }
         return storageKey;
     }
 
@@ -123,3 +158,6 @@ public sealed class LocalFileArtifactStorage : IArtifactStorage
         return Path.Combine(_rootDirectory, safeRelative);
     }
 }
+
+public sealed class ArtifactAlreadyExistsException(string storageKey)
+    : IOException($"Artifact already exists: {storageKey}");

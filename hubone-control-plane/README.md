@@ -177,6 +177,18 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build
 - PostgreSQL: localhost:5432 (`deploy/.env`의 `POSTGRES_*` 값)
 - 컨테이너 시작 시 API가 자동으로 마이그레이션을 적용하고 seed data를 넣는다.
 
+### 운영 업데이트 순서와 자동 migration
+
+운영 API는 Testing 환경이 아니면 시작 과정에서 `Database.Migrate()`를 호출한다. 따라서 DB migration을 앱 배포 뒤 별도로 적용하는 순서는 성립하지 않는다.
+
+1. 운영 DB와 artifact 저장소를 백업하고, 격리된 환경에 복구해 백업을 실제로 읽을 수 있는지 확인한다.
+2. 새 버전의 migration을 검토한다. additive migration이면 이전 앱 버전이 새 schema에서 기동하고 주요 경로를 처리하는지 사전 확인한다.
+3. 새 버전을 시작한다. API startup이 migration을 적용한 뒤 seed와 요청 처리를 시작한다.
+4. health check와 핵심 API를 확인한다.
+5. 문제가 생기면 이전 앱 버전으로 돌아가기 전에 새 schema 호환성을 확인한다. 이전 버전이 호환되지 않는 migration이면 새 앱만 되돌리지 말고, 쓰기를 멈춘 뒤 백업 DB와 artifact를 함께 복구하고 이전 앱을 시작한다. DB를 되돌리면 migration 뒤 생성된 데이터가 사라질 수 있으므로 복구 시점을 정하고 검증한다.
+
+새 앱을 되돌리는 절차에는 **migration 뒤 schema에서 이전 앱이 그대로 동작하는지** 확인하는 단계가 포함되어야 한다. EF migration의 `Down` 메서드가 있다는 사실만으로 자동 rollback을 안전하다고 간주하지 않는다.
+
 ## 완전히 새 기기에 설치 (운영 배포)
 
 완전히 백지 상태의 Ubuntu 22.04/24.04 기기에 중앙 Control Plane을 설치하는 경우 `deploy/install.sh`가

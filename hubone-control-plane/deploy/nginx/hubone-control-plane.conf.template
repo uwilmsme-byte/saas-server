@@ -31,13 +31,30 @@ server {
     # nginx가 시작 자체를 실패한다).
     # include /etc/nginx/snippets/materials.locations.conf;
 
+    # Only the two authenticated release registration endpoints get the larger limit. The app is about
+    # 516MB before compression, so the uploaded zip size depends on its contents.
+    location = /api/admin/releases {
+        client_max_body_size 1100m;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $hubone_forwarded_proto;
+    }
+
+    location = /api/admin/releases/hubone-chart {
+        client_max_body_size 1100m;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $hubone_forwarded_proto;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $hubone_forwarded_proto;
 
-        # Chart app archives are about 516MB before multipart framing; allow room for one release upload.
-        client_max_body_size 650m;
+        client_max_body_size 200m;
     }
 }

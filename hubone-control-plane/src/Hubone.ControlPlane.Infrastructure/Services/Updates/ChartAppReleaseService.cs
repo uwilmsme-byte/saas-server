@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using Hubone.ControlPlane.Domain;
 using Hubone.ControlPlane.Domain.Updates;
@@ -33,19 +35,28 @@ public sealed class ChartAppReleaseService
             !root.TryGetProperty("sha256", out var hashElement) || hashElement.ValueKind != JsonValueKind.String ||
             !root.TryGetProperty("commit", out var commit) || commit.ValueKind != JsonValueKind.String ||
             !root.TryGetProperty("made", out var made) || made.ValueKind != JsonValueKind.String ||
-            !DateTime.TryParse(made.GetString(), out var madeAtUtc) ||
+            !DateTimeOffset.TryParse(made.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var madeAt) ||
             !root.TryGetProperty("server_level", out var serverLevel) || !serverLevel.TryGetInt32(out var level) ||
             !root.TryGetProperty("notes", out var notes) || notes.ValueKind != JsonValueKind.String)
             throw new ChartAppManifestException("manifest is missing required fields or has invalid field types.");
         var version = versionElement.GetString();
         var expectedHash = hashElement.GetString();
-        if (string.IsNullOrWhiteSpace(version) || expectedSize < 0 || string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64)
+        if (string.IsNullOrWhiteSpace(version) || !Regex.IsMatch(version, "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$") ||
+            expectedSize is < 1 or > 1_000_000_000 || string.IsNullOrWhiteSpace(expectedHash) || !Regex.IsMatch(expectedHash, "^[0-9a-fA-F]{64}$"))
             throw new ChartAppManifestException("manifest version, size, or sha256 is invalid.");
 
         if (await _db.SoftwareReleases.AnyAsync(r => r.Product == Product && r.Version == version, ct))
             throw new ReleaseVersionAlreadyExistsException(Product, version);
 
-        var key = await _storage.SaveAsync(Product, version, artifact, ct);
+        string key;
+        try
+        {
+            key = await _storage.SaveAsync(Product, version, artifact, ct);
+        }
+        catch (ArtifactAlreadyExistsException)
+        {
+            throw new ReleaseVersionAlreadyExistsException(Product, version);
+        }
         try
         {
             var actualSize = _storage.GetLength(key);
@@ -61,7 +72,7 @@ public sealed class ChartAppReleaseService
                 ArtifactUrl = key, ArtifactSha256 = actualHash, ArtifactSizeBytes = actualSize,
                 ManifestJson = string.Empty, SignatureBase64 = string.Empty,
                 OriginalManifestBytes = manifestBytes, OriginalSignatureBytes = signatureBytes,
-                Commit = commit.GetString(), MadeAtUtc = DateTime.SpecifyKind(madeAtUtc, DateTimeKind.Utc),
+                Commit = commit.GetString(), MadeAtUtc = madeAt.UtcDateTime,
                 ServerLevel = level, MinimumDatabaseSchemaVersion = 0, MaximumDatabaseSchemaVersion = 0,
             };
             _db.SoftwareReleases.Add(release);

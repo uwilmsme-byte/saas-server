@@ -30,7 +30,15 @@ public sealed class ReleaseService : IReleaseService
             throw new ReleaseVersionAlreadyExistsException(request.Product, request.Version);
         }
 
-        var storageKey = await _artifactStorage.SaveAsync(request.Product, request.Version, artifactContent, ct);
+        string storageKey;
+        try
+        {
+            storageKey = await _artifactStorage.SaveAsync(request.Product, request.Version, artifactContent, ct);
+        }
+        catch (ArtifactAlreadyExistsException)
+        {
+            throw new ReleaseVersionAlreadyExistsException(request.Product, request.Version);
+        }
 
         // 서버가 직접 계산한다 — 업로더가 주장하는 해시를 신뢰하지 않는다.
         using (var readBack = _artifactStorage.OpenRead(storageKey))
@@ -81,8 +89,10 @@ public sealed class ReleaseService : IReleaseService
 
         // HuboneChart manifests and ECDSA signatures are publisher-owned opaque bytes.
         // Publish changes lifecycle state only; it never reconstructs or signs the manifest.
-        if (release.Product == ChartAppReleaseService.Product && release.OriginalManifestBytes is not null && release.OriginalSignatureBytes is not null)
+        if (string.Equals(release.Product, ChartAppReleaseService.Product, StringComparison.OrdinalIgnoreCase))
         {
+            if (release.OriginalManifestBytes is null || release.OriginalSignatureBytes is null)
+                throw new ReleaseInvalidStateException("HuboneChart release is missing its original manifest or signature bytes.");
             using var chartArtifact = _artifactStorage.OpenRead(release.ArtifactUrl);
             var chartHash = Convert.ToHexString(await SHA256.HashDataAsync(chartArtifact, ct)).ToLowerInvariant();
             if (_artifactStorage.GetLength(release.ArtifactUrl) != release.ArtifactSizeBytes || chartHash != release.ArtifactSha256)

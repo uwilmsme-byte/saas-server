@@ -32,8 +32,11 @@ public class AdminReleasesController : ControllerBase
 
     [HttpPost("hubone-chart")]
     [RequestSizeLimit(2_000_000_000)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 1_100_000_000)]
     public async Task<ActionResult<SoftwareReleaseResponse>> CreateChartAppRelease([FromForm] CreateChartAppReleaseFormRequest request, CancellationToken ct)
     {
+        if (request.Manifest.Length > 64 * 1024) return BadRequest(new { message = "manifest must be at most 64KB." });
+        if (request.Signature.Length is < 1 or > 1024) return BadRequest(new { message = "signature must be between 1 byte and 1KB." });
         if (!Enum.TryParse<ReleaseChannel>(request.Channel, true, out var channel)) return BadRequest(new { message = "channel must be Beta or Stable." });
         try
         {
@@ -54,8 +57,11 @@ public class AdminReleasesController : ControllerBase
 
     [HttpPost]
     [RequestSizeLimit(2_000_000_000)] // 2GB — 대용량 릴리스 아티팩트 허용
+    [RequestFormLimits(MultipartBodyLengthLimit = 1_100_000_000)]
     public async Task<ActionResult<SoftwareReleaseResponse>> CreateDraft([FromForm] CreateReleaseFormRequest request, CancellationToken ct)
     {
+        if (string.Equals(request.Product, ChartAppReleaseService.Product, StringComparison.OrdinalIgnoreCase))
+            return UnprocessableEntity(new { message = "HuboneChart releases must include their original manifest and signature." });
         if (!Enum.TryParse<ReleaseChannel>(request.Channel, ignoreCase: true, out var channel))
         {
             return BadRequest(new { message = "channel must be Beta or Stable." });

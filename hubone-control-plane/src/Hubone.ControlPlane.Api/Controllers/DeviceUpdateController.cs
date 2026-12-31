@@ -42,17 +42,16 @@ public class DeviceUpdateController : ControllerBase
         var device = await _db.Devices.FirstOrDefaultAsync(d => d.Id == DeviceId(), ct);
         if (device is null) return Unauthorized();
         var policy = await _db.DeviceUpdatePolicies.FirstOrDefaultAsync(p => p.DeviceId == device.Id, ct);
-        if (policy is null) return NoContent();
+        var updateRingId = policy?.UpdateRingId;
         var deployments = await _db.Deployments.Include(d => d.Release)
             .Where(d => d.Status == DeploymentStatus.Active && d.Release != null && d.Release.Product == ChartAppReleaseService.Product && d.Release.Status == ReleaseStatus.Published &&
                 ((d.TargetType == DeploymentTargetType.Device && d.TargetId == device.Id) ||
                  (d.TargetType == DeploymentTargetType.Tenant && d.TargetId == device.TenantId) ||
-                 (d.TargetType == DeploymentTargetType.UpdateRing && d.TargetId == policy.UpdateRingId)))
+                 (updateRingId.HasValue && d.TargetType == DeploymentTargetType.UpdateRing && d.TargetId == updateRingId.Value)))
             .ToListAsync(ct);
         var deployment = deployments
-            .OrderBy(d => d.TargetType == DeploymentTargetType.Device ? 0 : d.TargetType == DeploymentTargetType.UpdateRing ? 1 : 2)
-            .ThenBy(d => d.Release!.Channel == ReleaseChannel.Beta ? 0 : 1)
-            .ThenByDescending(d => d.RequestedAtUtc)
+            .Where(d => d.Release!.OriginalManifestBytes is not null && d.Release.OriginalSignatureBytes is not null && Version.TryParse(d.Release.Version, out _))
+            .OrderByDescending(d => Version.Parse(d.Release!.Version))
             .FirstOrDefault();
         var release = deployment?.Release;
         if (release?.OriginalManifestBytes is null || release.OriginalSignatureBytes is null) return NoContent();
