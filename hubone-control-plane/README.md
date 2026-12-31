@@ -189,6 +189,8 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build
 
 새 앱을 되돌리는 절차에는 **migration 뒤 schema에서 이전 앱이 그대로 동작하는지** 확인하는 단계가 포함되어야 한다. EF migration의 `Down` 메서드가 있다는 사실만으로 자동 rollback을 안전하다고 간주하지 않는다.
 
+현재 HuboneChart 분리 이전 앱 버전은 `UpdatePlanService`에서 제품을 구분하지 않는다. schema 변경 자체는 nullable 필드와 기본값 컬럼 추가라 구버전의 기존 쿼리와 쓰기를 막지 않지만, 활성 배포된 HuboneChart가 남아 있으면 구버전 Updater에 제시될 수 있다. 앱을 되돌리기 전에 HuboneChart 배포를 회수해 구버전 plan에서 제외하고, 구버전 시작 후 서버용 update-plan이 HuboneServer만 반환하는지 확인한다.
+
 ## 완전히 새 기기에 설치 (운영 배포)
 
 완전히 백지 상태의 Ubuntu 22.04/24.04 기기에 중앙 Control Plane을 설치하는 경우 `deploy/install.sh`가
